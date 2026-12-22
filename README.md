@@ -2,8 +2,8 @@
 > **NightSignal.** This fork of Evil-M5Project adds NightSignal 1.2, a Meshtastic messenger for the Cap LoRa-1262 on the
 > Cardputer-Adv: [what it does, flashing, tests](docs/NIGHTSIGNAL_MODULE.md) · [updating its message core](docs/UPSTREAM.md).
 >
-> **For private use only, not for redistribution**, while the licence of `src/modules/subghz/rf_gate.h` (AGPL) is marked
-> unresolved in [LICENSES.md](LICENSES.md).
+> **Removed here:** the NFC, IR, Sub-GHz / CC1101 / nRF24 tools, the LoRaWAN sniffer, PoisonMesh and PoisonCore. They need
+> another cap or the same radio. With them went the one unresolved AGPL file: [LICENSES.md](LICENSES.md).
 
 <div align="center">
   
@@ -11,7 +11,7 @@
 
   <img src="https://raw.githubusercontent.com/7h30th3r0n3/Evil-M5Project/main/SD-Card-File/img/startup.jpg" width="300" />
 
-  ### 📡 The all-in-one WiFi · BLE · NFC · Sub-GHz · RF pentest toolkit for M5Stack &amp; ESP32
+  ### 📡 The all-in-one WiFi · BLE · network pentest toolkit for M5Stack &amp; ESP32
 
   <p>
     <a href="https://github.com/7h30th3r0n3/Evil-M5Project/stargazers"><img src="https://img.shields.io/github/stars/7h30th3r0n3/Evil-M5Project?style=for-the-badge&logo=github&color=ffd500" alt="Stars"/></a>
@@ -23,7 +23,7 @@
     <a href="https://discord.com/invite/qbwAJch25S"><img src="https://img.shields.io/badge/Discord-join-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord"/></a>
   </p>
 
-  <b>Evil-M5Project V2.0.0</b> is a <b>multi-device</b> firmware: one codebase that runs on an <b>M5Cardputer</b> (and Core2, CoreS3, Fire, StickC Plus / Plus2, StickS3, CYD, LilyGo T-LoRa Pager and more), turning it into a pocket red-team lab with <b>110+ offensive and defensive modules</b> for WiFi, Bluetooth, NFC, Sub-GHz, LoRa and full network attacks, driven from the on-board keyboard, a remote WebUI, or the USB serial console. Built for learning network security, authorized pentests, and CTFs.
+  <b>Evil-M5Project V2.0.0</b> is a <b>multi-device</b> firmware: one codebase that runs on an <b>M5Cardputer</b> (and Core2, CoreS3, Fire, StickC Plus / Plus2, StickS3, CYD, LilyGo T-LoRa Pager and more), turning it into a pocket red-team lab with <b>100+ offensive and defensive modules</b> for WiFi, Bluetooth and full network attacks, driven from the on-board keyboard, a remote WebUI, or the USB serial console. Built for learning network security, authorized pentests, and CTFs.
 
   > <i>Disclaimer</i>: The creator of Evil-M5Project is not responsible for any misuse of this tool. It is intended solely for ethical and educational purposes. Users are reminded to comply with all applicable laws and regulations in their jurisdiction. All files provided with Evil-M5Project are designed to be used in a controlled environment and must be used in compliance with all applicable laws and regulations. Misuse or illegal use of this tool is strictly prohibited and not supported by the creator.
 <p>⭐ <b>A star really helps.</b> </br>
@@ -177,34 +177,14 @@
     <td>any</td>
   </tr>
   <tr>
-    <td><strong>Cap CC1101-NFC</strong> <sub>(Cardputer)</sub></td>
-    <td>Sub-GHz + NFC toolkits</td>
-    <td><a href="https://shop.m5stack.com/products/cap-cc1101-nfc-for-cardputer?ref=7h30th3r0n3">M5Stack</a></td>
-  </tr>
-  <tr>
     <td><strong>Cap LoRa-1262</strong> <sub>(Cardputer ADV)</sub></td>
-    <td>LoRaWAN sniffer, PoisonMesh / PoisonCore, GPS wardriving</td>
+    <td>NightSignal (always-on Meshtastic messenger), GPS wardriving</td>
     <td><a href="https://shop.m5stack.com/products/cap-lora-1262-for-cardputer-adv-sx1262-atgm336h?ref=7h30th3r0n3">M5Stack</a></td>
   </tr>
   <tr>
     <td><strong>PingEqua Scout Cap</strong> <sub>(Cardputer ADV)</sub></td>
     <td>ESP32-C5 + GNSS → 2.4 + 5 GHz wardriving &amp; on-board GPS</td>
     <td><a href="https://collabs.shop/ofcl4f">PingEqua</a></td>
-  </tr>
-  <tr>
-    <td><strong>PingEqua Hydra RF</strong> <sub>(Cardputer ADV)</sub></td>
-    <td>CC1101 + nRF24 (Sub-GHz + nRF24 toolkits)</td>
-    <td><a href="https://collabs.shop/yu8kfp">433 MHz</a> / <a href="https://collabs.shop/7fxkdd">868 MHz</a> / <a href="https://www.pingequa.com/products/cardputer-adv-hydra-rf-924?dt_id=3857457&amp;utm_source=affiliate&amp;ref=7h30th3r0n3">915 MHz</a></td>
-  </tr>
-  <tr>
-    <td><strong>PingEqua RF Pack</strong> <sub>(StickS3)</sub></td>
-    <td>CC1101 + nRF24 + built-in MicroSD slot</td>
-    <td><a href="https://www.pingequa.com/products/m5stack-sticks3-rf-pack-424?dt_id=3857457&amp;utm_source=affiliate&amp;ref=7h30th3r0n3">433 MHz (RF Pack 424)</a> / <a href="https://www.pingequa.com/products/s3-rf924?dt_id=3857457&amp;utm_source=affiliate&amp;ref=7h30th3r0n3">915 MHz (RF Pack 924)</a></td>
-  </tr>
-  <tr>
-    <td><strong>PingEqua Stick RF 424</strong> <sub>(StickC Plus / Plus2)</sub></td>
-    <td>CC1101 433 MHz + nRF24 (Sub-GHz + nRF24 toolkits)</td>
-    <td><a href="https://collabs.shop/4sfrow">433 MHz (Stick RF 424)</a></td>
   </tr>
   <tr>
     <td><strong>M5 GPS Module</strong></td>
@@ -230,8 +210,6 @@
   <img src="Github-Img/cat-wifi.png" width="760" alt="WiFi modules" /><br/><br/>
   <img src="Github-Img/cat-network.png" width="760" alt="Network modules" /><br/><br/>
   <img src="Github-Img/cat-bluetooth.png" width="760" alt="Bluetooth modules" /><br/><br/>
-  <img src="Github-Img/cat-nfc.png" width="760" alt="NFC / RFID modules" /><br/><br/>
-  <img src="Github-Img/cat-subghz.png" width="760" alt="Sub-GHz & RF modules" /><br/><br/>
   <img src="Github-Img/cat-tooling.png" width="760" alt="Tooling & system modules" />
 </p>
 
@@ -287,12 +265,8 @@ Below: a rig of 8 ESP32-C3 wired in parallel, 6 scanning channels 1, 3, 6, 9, 11
 - [@dagnazty](https://github.com/dagnazty) for the fantastic work on M5dial. 
 - [@LaikaSpaceDawg](https://github.com/LaikaSpaceDawg) for the work on the code.
 - [@geo-tp](https://github.com/geo-tp/) for the work on the sd-card to usb.
-- [@Furrtek](https://www.furrtek.org/?a=esl) for the incredible work of reverse engineering of ESL tag. (You should definitely check the blog if you like hardware).
-- [@i12bp8](https://github.com/i12bp8) for porting ESL TagTinker to the Flipper.
-- [@TenoTrash](https://github.com/TenoTrash) for PoisonMesh and PoisonCore, the LoRa / Meshtastic / MeshCore pentest launchers ([PR #136](https://github.com/7h30th3r0n3/Evil-M5Project/pull/136), original project: [TenoTrash/PoisonMesh](https://github.com/TenoTrash/PoisonMesh)).
+- [@TenoTrash](https://github.com/TenoTrash) for the LoRa radio layer that came with PoisonMesh and PoisonCore (the launchers themselves are not in this fork) ([PR #136](https://github.com/7h30th3r0n3/Evil-M5Project/pull/136), original project: [TenoTrash/PoisonMesh](https://github.com/TenoTrash/PoisonMesh)).
 - [@PierreAdams](https://github.com/PierreAdams/) for the documentation on the rig build. 
-- [@RocketGod](https://github.com/RocketGod-git) for ProtoPirate, the sub-GHz car key decoders ported into the Sub-GHz toolkit (used with the author's permission, see [LICENSES.md](./LICENSES.md)).
-- [@pr3y](https://github.com/pr3y) and the Bruce project for the sub-GHz gate decoders (Bruce PR #2675), see [LICENSES.md](./LICENSES.md).
 
 And to all the beta testers on the Discord:
 
@@ -312,7 +286,7 @@ And to all the beta testers on the Discord:
 <a id="license"></a>
 ## License
 
-Evil-M5Project is released under the MIT License. Two Sub-GHz source files come from other projects under copyleft licenses; see **[LICENSES.md](./LICENSES.md)** for their provenance and the permission status of each.
+Evil-M5Project is released under the MIT License. The parts that come from elsewhere are listed in **[LICENSES.md](./LICENSES.md)**.
 
 MIT License
 

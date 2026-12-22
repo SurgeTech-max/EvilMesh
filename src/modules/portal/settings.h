@@ -144,7 +144,7 @@ class SettingsModule : public Module {
     {"Save current Portal & SSID",ACTION,     nullptr,             0,   0, 0,   0,  "saveportal"},
     {"Download /evil (WiFi)",     ACTION,     nullptr,             0,   0, 0,   0,  "dlsdcard"},
     {"Auto at boot",              TOGGLE,     "startatboot",       0,   0, 1,   1,  nullptr},
-    {"Set Auto Function",         VALUE,      "casetostartatboot", 6,   0, 116, 1,  nullptr},
+    {"Set Auto Function",         VALUE,      "casetostartatboot", 6,   0, 105, 1,  nullptr},
     {"Set Auto Countdown",        VALUE,      "boot_countdown",    3,   0, 10,  1,  nullptr},
 #if defined(BOARD_TAB5)
     {"Set CPU Frequency",         VALUE,      "cpu_freq",          400, 360, 400, 40, nullptr},   // ESP32-P4: 360/400 MHz

@@ -1,7 +1,7 @@
 #pragma once
 // Totem Compass - ESP-NOW WiFi Long-Range mesh beacon/scanner (channel 6,
-// WIFI_PROTOCOL_LR, ESP-NOW LoRa-250K rate) with an optional SX1262 LoRa relay
-// and a GPS compass. Faithful V2 port of the V1 totemCompassMenu() (1.5.9,
+// WIFI_PROTOCOL_LR, ESP-NOW LoRa-250K rate) with a GPS compass. (NightSignal fork:
+// V1's optional SX1262 relay is gone, that radio belongs to NightSignal.) Faithful V2 port of the V1 totemCompassMenu() (1.5.9,
 // EvilCardputer .ino lines ~43821-45642): same wire protocol (magic 0xA7 0x74,
 // categories 0/1/2/7/0x7E), same peer table, pairing/bond latch, DemiGod
 // controller, smart-group relay, capability discovery and GPS/bearing compass.
@@ -11,8 +11,8 @@
 // code closely, that is only true for ONE of its seven modes:
 //
 //   * Modes 1-6 (Scanner, Compass, Spoofer, DemiGod, Pair Manager, Capabilities)
-//     run ESP-NOW over WiFi (Long-Range PHY) + an SX1262 LoRa relay + GPS, all on
-//     SEPARATE buses (WiFi radio / SPI / UART). The BLE controller is init()ed at
+//     run ESP-NOW over WiFi (Long-Range PHY) + GPS, on SEPARATE buses
+//     (WiFi radio / UART). The BLE controller is init()ed at
 //     V1 entry but the GATT server/advertising (totem_start_ble) is NEVER started
 //     in these modes: totem_ble_active stays false. BLE is functionally unused.
 //
@@ -23,8 +23,8 @@
 //
 // The V2 RadioArbiter default is WIFI-XOR-BLE (acquiring one deinits the other to
 // reclaim heap - the structural fix for the V1 "both resident, BLE sticky" crash
-// class). Modes 1-6 port cleanly: acquire(Radio::WIFI) once and run ESP-NOW + LoRa
-// + GPS in parallel, never touching BLE.
+// class). Modes 1-6 port cleanly: acquire(Radio::WIFI) once and run ESP-NOW + GPS
+// in parallel, never touching BLE.
 //
 // Mode 7 is the one mode that needs WiFi(ESP-NOW) and a BLE GATT server resident
 // at the same instant. That XOR default is a HEAP policy, not a hardware limit:
@@ -41,19 +41,14 @@
 // the duration (V1's own coex mitigation; the LR PHY coexists poorly with BLE),
 // and restored to LR on exit.
 //
-// This is NOT time-slicing WiFi<->BLE: peers arrive over ESP-NOW+LoRa and BLE is a
+// This is NOT time-slicing WiFi<->BLE: peers arrive over ESP-NOW and BLE is a
 // companion GATT channel (impersonating a real Totem for the phone app), not a
 // scanner, exactly as in V1.
 //
-// HAT / GPS gating: the SX1262 LoRa relay is OPTIONAL (a fallback link when the
-// ESP-NOW mesh goes quiet), exactly as in V1, so it is probed at runtime
-// (plora::probe) and enabled only when the Cap LoRa-1262 HAT is present, rather
-// than hard-gated via CAP_HAT_BUS - otherwise boards without the HAT could not
-// run the core ESP-NOW mesh at all. GPS is likewise optional: the compass
-// degrades to "point device North" without a fix, matching V1's own no-fix path.
+// GPS is optional: the compass degrades to "point device North" without a fix,
+// matching V1's own no-fix path.
 //
-// NEEDS: RadioLib (same dependency Cap LoRaWAN / Poison already declare), the
-// arduino-esp32 3.x ESP-NOW API (esp_now_recv_info_t, as EvilChatMesh uses).
+// NEEDS: the arduino-esp32 3.x ESP-NOW API (esp_now_recv_info_t, as EvilChatMesh uses).
 #include <Arduino.h>
 #include <WiFi.h>
 #include <esp_now.h>
@@ -72,7 +67,6 @@
 #include "../../core/theme.h"
 #include "../../core/storage.h"
 #include "../../core/board.h"                    // board().input for blocking text entry
-#include "../../modules/lora/poison_radio.h"   // plora:: shared SX1262 TX/RX layer
 #include "../../modules/gps/gps_core.h"         // gpsx::GpsCore + geoDistM/geoBearing
 #include "../portal/text_input.h"                // shared on-device text entry (lat/lon, rename)
 #include "../../core/layout.h"                   // responsive layout helpers (lay::px / body / title / scale)
@@ -102,18 +96,6 @@ static constexpr uint32_t CAP_FIND_ACK   = (1UL << 0);
 static constexpr uint32_t CAP_PAIRING    = (1UL << 3);
 static constexpr uint32_t CAP_SMART_GROUP= (1UL << 5);
 static constexpr uint32_t LOCAL_CAPS     = CAP_FIND_ACK | CAP_PAIRING | CAP_SMART_GROUP;
-
-// LoRa relay (Cap LoRa-1262). V1 totem block: 868.0 MHz, BW250, SF11, CR5,
-// sync 0x34, +22 dBm, preamble 20, TCXO 3.0V. Relay only when ESP-NOW is lost.
-static constexpr float    LORA_FREQ      = 868.0f;
-static constexpr float    LORA_BW        = 250.0f;
-static constexpr uint8_t  LORA_SF        = 11;
-static constexpr uint8_t  LORA_CR        = 5;
-static constexpr uint8_t  LORA_SYNC      = 0x34;
-static constexpr int8_t   LORA_POWER     = 22;
-static constexpr uint16_t LORA_PREAMBLE  = 20;
-static constexpr uint32_t LORA_TX_INTERVAL = 4000;
-static constexpr uint32_t ESPNOW_LOST_MS = 8000;
 
 static const uint8_t BCAST[6] = {0xFF,0xFF,0xFF,0xFF,0xFF,0xFF};
 static const uint8_t ZERO[6]  = {0,0,0,0,0,0};
@@ -157,13 +139,6 @@ static char        g_name[21]    = "Evil-Cardputer";
 // instead of a global TinyGPS; set in Module::service()).
 static bool   g_has_fix = false;
 static double g_my_lat  = 0, g_my_lon = 0;
-
-// LoRa relay runtime state.
-static bool     g_lora_on       = false;
-static bool     g_relay_lora    = false;
-static uint32_t g_last_espnow_rx= 0;
-static uint32_t g_lora_tx_cnt   = 0, g_lora_rx_cnt = 0, g_lora_last_tx = 0;
-static uint32_t g_lora_tx_gap   = LORA_TX_INTERVAL;  // V1 anti-collision jittered gap
 
 // ---- little-endian pack/unpack (V1 totemPut*/totemGet*) ----
 static inline void putF (uint8_t* b, size_t o, float v)    { memcpy(b+o,&v,4); }
@@ -473,7 +448,6 @@ static void handle_rx(const RxFrame& f) {
 // rx_ctrl, so the V1 promiscuous-RSSI side channel is no longer needed. ----
 static void onEspNowRecv(const esp_now_recv_info_t* info, const uint8_t* data, int len) {
   if (!g_rx_queue || !info || !info->src_addr || !data || len <= 0 || len > 250) return;
-  g_last_espnow_rx = millis();
   RxFrame frame = {};
   memcpy(frame.mac, info->src_addr, 6);
   frame.rssi = info->rx_ctrl ? (int8_t)info->rx_ctrl->rssi : -127;
@@ -483,55 +457,6 @@ static void onEspNowRecv(const esp_now_recv_info_t* info, const uint8_t* data, i
   // The ESP-NOW recv callback runs in the WiFi task (not an ISR), so a plain
   // queue send is correct here (V1 totem_espnow_recv_cb / EvilChatMesh pattern).
   xQueueSend(g_rx_queue, &frame, 0);
-}
-
-// ---- LoRa relay: thin wrapper over plora:: (shared SX1262 owner) ----
-static bool lora_start() {
-  if (!plora::begin(LORA_FREQ, LORA_BW, LORA_SF, LORA_CR, LORA_SYNC, LORA_POWER, LORA_PREAMBLE, 2))
-    return false;
-  plora::startRx();
-  g_lora_on = true; g_lora_tx_cnt = 0; g_lora_rx_cnt = 0;
-  return true;
-}
-static void lora_stop() { if (g_lora_on) { plora::end(); g_lora_on = false; } }
-
-static void lora_tx_compact(float lat, float lon) {
-  // V1 compact tag 0xC0 frame: [6 mac][magic A7 74][C0][lat][lon][sos][nameLen][name]
-  size_t nl = strlen(g_name); if (nl > 20) nl = 20;
-  uint8_t pkt[6 + 13 + 20];
-  memcpy(pkt, g_my_mac, 6);
-  uint8_t* l = pkt + 6;
-  l[0] = 0xA7; l[1] = 0x74; l[2] = 0xC0;
-  memcpy(l + 3, &lat, 4); memcpy(l + 7, &lon, 4);
-  l[11] = g_sos ? 1 : 0; l[12] = (uint8_t)nl;
-  memcpy(l + 13, g_name, nl);
-  if (plora::tx(pkt, 6 + 13 + nl) == 0) g_lora_tx_cnt++;
-}
-static void lora_rx_poll() {
-  if (!g_lora_on || !plora::available()) return;
-  uint8_t buf[255]; int rssi = -127;
-  int n = plora::read(buf, sizeof(buf), &rssi);
-  if (n < 10) return;   // V1 totem_lora_rx: accept plen >= 10
-  if (buf[6] != 0xA7 || buf[7] != 0x74) return;   // magic after the 6-byte src mac
-  int pi = find_peer(buf);
-  if (pi >= 0 && g_peers[pi].active && millis() - g_peers[pi].last_seen < 1500) return;  // ESP-NOW fresher
-  RxFrame rxf = {};
-  memcpy(rxf.mac, buf, 6);
-  rxf.rssi = (int8_t)rssi; rxf.receivedAt = millis();
-  if (buf[8] == 0xC0) {
-    // compact -> rebuild a minimal cat 0 beacon for handle_rx
-    float lat, lon; memcpy(&lat, buf + 9, 4); memcpy(&lon, buf + 13, 4);
-    uint8_t sos = buf[17], nl = buf[18]; if (nl > 20) nl = 20;
-    uint8_t b[100]; size_t len = 71 + nl;
-    memset(b, 0, len);
-    b[0] = 0xA7; b[1] = 0x74; b[2] = 0; b[3] = 0;
-    putF(b, 4, lat); putF(b, 8, lon); b[16] = sos; b[70] = nl;
-    if (19 + (int)nl <= n) memcpy(b + 71, buf + 19, nl);
-    rxf.len = (uint16_t)len; memcpy(rxf.data, b, len);
-  } else {
-    rxf.len = (uint16_t)(n - 6); memcpy(rxf.data, buf + 6, n - 6);
-  }
-  if (g_rx_queue) { xQueueSend(g_rx_queue, &rxf, 0); g_lora_rx_cnt++; }
 }
 
 // ============================================================================
@@ -802,7 +727,7 @@ static void ble_service_pump() {}
 class TotemCompassModule : public Module {
  public:
   const char* name() const override { return "Totem Compass"; }
-  uint32_t    caps() const override { return CAP_WIFI; }   // ESP-NOW; LoRa/GPS probed at runtime
+  uint32_t    caps() const override { return CAP_WIFI; }   // ESP-NOW; GPS optional
   uint16_t    heapBudgetK() const override { return 24; }
 
   bool enter(Context& ctx) override {
@@ -818,7 +743,6 @@ class TotemCompassModule : public Module {
     memset(g_recent, 0, 64 * sizeof(Recent));
     memset(g_peers, 0, MAX_PEERS * sizeof(Peer));
     g_flash_until = 0; g_group_uid = 0; g_group_until = 0;
-    g_last_espnow_rx = 0; g_relay_lora = false;
     dgAll_ = false; dgHasPeer_ = false; dgColor_ = 0; dgPending_ = 0; dgPendingUntil_ = 0;
     imuAvail_ = M5.Imu.isEnabled(); imuCalib_ = false; imuHeading_ = 0.0f; imuBias_ = 0.0f; imuLastUs_ = micros();  // V1 IMU heading
     lastTx_ = 0; lastMesh_ = 0;
@@ -849,13 +773,10 @@ class TotemCompassModule : public Module {
     // --- GPS (optional, UART) ---
     gps_.begin();
 
-    // --- LoRa relay (optional, SX1262 HAT; probed) ---
-    g_lora_on = lora_start();
-
     load_bonds();
-    Serial.printf("[TOTEM] up mac=%02X:%02X:%02X:%02X:%02X:%02X LR/ch%d LoRa=%s\n",
+    Serial.printf("[TOTEM] up mac=%02X:%02X:%02X:%02X:%02X:%02X LR/ch%d\n",
                   g_my_mac[0],g_my_mac[1],g_my_mac[2],g_my_mac[3],g_my_mac[4],g_my_mac[5],
-                  CHANNEL, g_lora_on ? "on" : "off");
+                  CHANNEL);
     drawMenu(ctx);
     return true;
   }
@@ -886,7 +807,6 @@ class TotemCompassModule : public Module {
     // If the module is popped while mode 7 is live, drop the GATT server + NimBLE
     // first (bleCoexistDown keeps WiFi up); then the normal WiFi teardown runs.
     if (g_ble_active) ble_stop();
-    lora_stop();
     save_bonds();
     esp_now_unregister_recv_cb();
     esp_now_deinit();
@@ -933,7 +853,6 @@ class TotemCompassModule : public Module {
     g_has_fix = gps_.fix();
     if (g_has_fix) { g_my_lat = gps_.lat(); g_my_lon = gps_.lon(); }
 
-    lora_rx_poll();
     RxFrame rxf;
     while (g_rx_queue && xQueueReceive(g_rx_queue, &rxf, 0) == pdTRUE) handle_rx(rxf);
 
@@ -968,16 +887,6 @@ class TotemCompassModule : public Module {
       } else {
         float lat = g_has_fix ? (float)g_my_lat : 0, lon = g_has_fix ? (float)g_my_lon : 0;
         send_position(lat, lon);
-      }
-      // LoRa relay: only when the ESP-NOW mesh has gone quiet, rate-limited
-      g_relay_lora = (int32_t)(now - g_last_espnow_rx) > (int32_t)ESPNOW_LOST_MS;
-      if (g_lora_on && !pairing && g_relay_lora && now - g_lora_last_tx >= g_lora_tx_gap) {
-        g_lora_last_tx = now;
-        // V1 half-duplex anti-collision jitter: INTERVAL - 600 + rand%1201 (3400-4600ms)
-        g_lora_tx_gap = LORA_TX_INTERVAL - 600 + (esp_random() % 1201);
-        float lat = mode_ == 3 ? spoofLat_ : (g_has_fix ? (float)g_my_lat : 0);
-        float lon = mode_ == 3 ? spoofLon_ : (g_has_fix ? (float)g_my_lon : 0);
-        lora_tx_compact(lat, lon);
       }
     }
     if (MESH_TX_MS > 0 && now - lastMesh_ >= MESH_TX_MS) {
@@ -1099,7 +1008,7 @@ class TotemCompassModule : public Module {
       "bring NimBLE up next to WiFi without",
       "risking an OOM. Free some RAM (exit",
       "other work) and retry. Modes 1-6",
-      "(ESP-NOW + LoRa + GPS) stay fully",
+      "(ESP-NOW + GPS) stay fully",
       "active regardless." };
     int y = lay::px(d, 18); const int rh = d.fontHeight() + lay::px(d, 3);   // body 8 + 3 = 11 on Cardputer
     for (auto* s : lines) { d.text(lay::px(d, 5), y, s); y += rh; }
@@ -1328,15 +1237,12 @@ class TotemCompassModule : public Module {
     bool pairing = (millis() < g_pair_until);
     const char* state = pairing ? (g_bond_latched ? "PAIR>" : "PAIR.") : (g_group_until ? "GRP" : "idle");
     d.fillRect(0, 0, W, lay::px(d, 13), HDRBG);
-    char h[48]; snprintf(h, sizeof(h), "TOTEM %s [%d] %s%s%s", state, oc,
-                         g_has_fix ? "GPS " : "", g_lora_on ? "LR+ " : "", g_sos ? "SOS" : "");
+    char h[48]; snprintf(h, sizeof(h), "TOTEM %s [%d] %s%s", state, oc,
+                         g_has_fix ? "GPS " : "", g_sos ? "SOS" : "");
     d.setText(g_sos ? WARN : (pairing ? GOOD : 0xFC00), HDRBG, lay::body(d)); d.text(lay::px(d, 2), lay::px(d, 3), h);  // V1 idle 0xFC00
     d.drawFastHLine(0, lay::px(d, 13), W, DARKGREEN);   // V1 header underline 0x03E0
     char s[48];
-    if (g_lora_on) snprintf(s, sizeof(s), "%c rx%lu b%lu Ltx%lu Lrx%lu", g_relay_lora ? 'L' : 'E',
-                            (unsigned long)g_stats.rx, (unsigned long)g_stats.bonds,
-                            (unsigned long)g_lora_tx_cnt, (unsigned long)g_lora_rx_cnt);
-    else           snprintf(s, sizeof(s), "rx%lu b%lu p%lu r%lu", (unsigned long)g_stats.rx,
+    snprintf(s, sizeof(s), "rx%lu b%lu p%lu r%lu", (unsigned long)g_stats.rx,
                             (unsigned long)g_stats.bonds, (unsigned long)g_stats.pairRx, (unsigned long)g_stats.relayed);
     d.setText(DARKGREEN, color::Black, lay::body(d)); d.text(lay::px(d, 2), lay::px(d, 15), s);   // V1 stats row TFT_DARKGREEN on black
     return lay::px(d, 26);

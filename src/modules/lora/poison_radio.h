@@ -1,16 +1,10 @@
 #pragma once
-// Shared SX1262 TX/RX layer for the two LoRa pentest launchers (PoisonMesh /
-// PoisonCore). V2 port of the V1 src/poison_radio.h wrapper, reworked to ride
-// the global SPI bus that storage().begin() already brought up on the Cardputer
-// HAT pins (SCK=40 MISO=39 MOSI=14) - exactly like cap_lorawan.h's RX path. It
-// therefore does NOT re-begin SPI and does NOT disturb Cap LoRaWAN; only one
-// SX1262 owner is live at a time (created on tool entry, destroyed on toolExit).
+// The SX1262 layer of the Cap LoRa-1262: probe, begin/end and the chip object. It came with V1's PoisonMesh /
+// PoisonCore launchers (hence the name); those are gone from this fork and NightSignal (mesh/meshtastic/meshradio.cpp)
+// is the only user. It rides the global SPI bus that storage().begin() already brought up on the Cardputer HAT pins
+// (SCK=40 MISO=39 MOSI=14) and never re-begins it. One owner at a time: begin() ends the previous one.
 //
-// This is the TX half the V2 Poison stubs were missing: V1 poison_radio.h had
-// poisonRadioTx(); the V2 launchers had RX wiring only (via cap_lorawan) and a
-// phase-2 stub for everything else. plora::tx() closes that gap.
-//
-// NEEDS: RadioLib (the same dependency cap_lorawan.h already declares).
+// NEEDS: RadioLib.
 #include <Arduino.h>
 #include <SPI.h>
 #include <RadioLib.h>
@@ -19,7 +13,7 @@
 namespace evil {
 namespace plora {
 
-// Cap LoRa-1262 control pins, identical to lw:: in cap_lorawan.h. The SPI data
+// Cap LoRa-1262 control pins. The SPI data
 // pins (SCK/MISO/MOSI) are owned by the global SPI bus (board sd_* pins == HAT
 // bus on the Cardputer ADV), already begun by storage().begin().
 // Runtime (not constexpr) so /evil/evilpins.conf "LoRa_Pins" can remap them; defaults
@@ -38,9 +32,7 @@ namespace plora {
 #define EVIL_LORA_BUSY 6
 #endif
 static int   NSS = EVIL_LORA_NSS, IRQ = EVIL_LORA_IRQ, RST = EVIL_LORA_RST, BUSY = EVIL_LORA_BUSY;
-// TCXO control voltage: 3.0V matches the proven-working cap_lorawan.h RX path on
-// this exact HAT. (V1 src/poison_radio.h used 1.6f; cap_lorawan.h, validated on
-// HW in V2, uses 3.0f, so we follow the proven value.)
+// TCXO control voltage: 3.0V is the value Evil validated on this exact HAT (V1 used 1.6f).
 constexpr float TCXO = 3.0f;
 
 // RadioLib's hardware wrapper is the global ::Module (distinct from evil::Module).

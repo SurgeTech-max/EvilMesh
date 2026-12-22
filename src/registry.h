@@ -19,11 +19,11 @@ typedef Module* (*ModuleFactory)();
 ModuleFactory* registryFactories(int& count);
 
 // --- Categories (optional grouped menu, V2.0 "categorized" view) ---------------
-// Placement is by actual FUNCTION, not by source folder or name (e.g. TagTinker is
-// IR not BLE; Chameleon is NFC though it lives in ble/; IMSI Catcher is WiFi).
+// Placement is by actual FUNCTION, not by source folder or name (e.g. IMSI Catcher
+// is WiFi).
 enum Cat : uint8_t {
-  CAT_WIFI, CAT_PORTAL, CAT_BLE, CAT_NFC, CAT_SUBGHZ, CAT_NET,
-  CAT_HID, CAT_GPS, CAT_IR, CAT_MESH, CAT_UART, CAT_SYS, CAT_N
+  CAT_WIFI, CAT_PORTAL, CAT_BLE, CAT_NET,
+  CAT_HID, CAT_GPS, CAT_MESH, CAT_UART, CAT_SYS, CAT_N
 };
 // Category of each factory, aligned 1:1 with registryFactories() (same count/order).
 uint8_t*    registryCategories(int& count);

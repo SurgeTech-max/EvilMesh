@@ -47,7 +47,6 @@
 #include "modules/ble/skimmer.h"
 #include "modules/ble/whisperpair.h"
 #include "modules/ble/gatt_explorer.h"
-#include "modules/ble/tagtinker.h"
 #include "modules/ble/ble_name_flood.h"
 #include "modules/ble/findmy_evil.h"
 #include "modules/ble/ledbgone.h"
@@ -139,11 +138,6 @@
 #endif
 #include "modules/wifi/wpa3_sae.h"
 
-// BLE (wave B)
-#ifndef EVIL_LITE
-#include "modules/ble/chameleon.h"
-#endif
-
 // Wave C (deferred sub-features)
 #ifndef EVIL_LITE
 #include "modules/svc/ldap.h"
@@ -152,22 +146,11 @@
 #include "modules/gps/wardriving_master.h"
 #include "modules/wifi/ciw.h"
 
-// HAT subsystems (CC1101 / SX1262 / ST25R3916 on the HAT SPI bus)
+// HAT subsystem (SX1262 on the HAT SPI bus)
 #ifndef EVIL_LITE   // HAT-dependent + heavy: excluded on 4MB boards (StickC-Plus v1.1)
-#include "modules/subghz/cap_subghz.h"
-#include "modules/nrf24/nrf24_scanner.h"
-#include "modules/lora/cap_lorawan.h"
 #include "modules/mesh/meshtastic/meshtastic.h"
 #endif
-#include "modules/lora/poison_mesh.h"
-#include "modules/lora/poison_core.h"
 #include "modules/wifi/totem_compass.h"
-#ifndef EVIL_LITE
-#include "modules/nfc/cap_nfc.h"
-#endif
-
-// IR
-#include "modules/ir/ir_remote.h"
 
 // System
 #include "modules/demo/sysinfo_module.h"
@@ -208,15 +191,13 @@ namespace evil {
 
 // Wave C
 
-// HAT subsystems
-
-// IR
+// HAT subsystem
 
 // System
 
 // Ordered to match V1 menuItems[] exactly (pixel-faithful menu). Consolidated V1
 // entries (Karma Auto/Spear, Stop Portal, Monitor Status, Rogue DHCP AP) and the
-// not-yet-ported V1 items (SSH Shell, Totem Compass, PoisonMesh/Core, Settings)
+// not-yet-ported V1 items (SSH Shell, Totem Compass, Settings)
 // are TODO: split/port them back as separate menu rows. V2-only (ble_scan) + the
 // SysInfo dev screen trail at the end.
 typedef Module* (*ModuleFactory)();
@@ -315,29 +296,17 @@ static ModuleFactory s_modules[] = {
 #endif
     MKF(AutodiscoverModule),    // 85 Autodiscover Abuse
     MKF(CiwZeroclickModule),             // 86 CIW Zeroclick
-    MKF(TagTinkerModule),       // 87 TagTinker ESL
     MKF(CsiRadarModule),        // 88 CSI Radar
     MKF(TotemCompassModule),           // 89 Totem Compass
-#ifndef EVIL_LITE
-    MKF(CapSubGhzModule),       // 90 Cap Sub-GHz   (needs CC1101 HAT; heavy — excluded on 4MB)
-    MKF(CapNfcModule),          // 91 Cap NFC       (needs NFC HAT)
-    MKF(ChameleonModule),       // 92 Chameleon     (BLE)
-#endif
     MKF(WhisperPairModule),     // 93 WhisperPair
     MKF(AppleSniffModule),      // 94 Apple BLE Sniff
     MKF(WpsAuditModule),        // 95 WPS Auditor
     MKF(BeaconScanModule),      // 96 Beacon Scan
     MKF(GattExplorerModule),            // 97 BLE GATT Explorer
-#ifndef EVIL_LITE
-    MKF(CapLoRaWANModule),         // 98 Cap LoRaWAN   (needs LoRa HAT; excluded on 4MB)
-#endif
     MKF(WifiRadarModule),       // 99 WiFi Radar
 #ifndef EVIL_LITE
     MKF(SmbExplorerModule),     // 100 SMB Explorer   (excluded on 4MB StickC-Plus v1.1)
 #endif
-    MKF(PoisonMeshModule),      // 101 PoisonMesh
-    MKF(PoisonCoreModule),      // 102 PoisonCore
-    MKF(IrRemoteModule),              // 103 IR Remote
     MKF(DroneDetectModule),           // 104 Drone Detector
     MKF(CsaAttackModule),             // 105 CSA Attack
     MKF(Wpa3SaeModule),            // 106 WPA3 SAE
@@ -356,7 +325,6 @@ static ModuleFactory s_modules[] = {
     MKF(SettingsModule),        // 115 Settings
     MKF(SdCardDlModule),        // 116 Download /evil Files (WiFi, updater)
 #ifndef EVIL_LITE
-    MKF(Nrf24ScannerModule),    // 117 nRF24 Scanner (2.4GHz RPD visualizer; needs Hydra RF / nRF24 cap)
     MKF(MeshtasticModule),      // 118 NightSignal (Meshtastic on the Cap LoRa-1262)
 #endif
     // V1 parity: menu is exactly V1's 115 items. BLE Scan and System Info (former V2-only
@@ -417,24 +385,15 @@ static uint8_t s_cats[] = {
 #endif
   CAT_NET,                                                       // 85 autodiscover
   CAT_WIFI,                                                      // 86 CIW zeroclick (ssid inject)
-  CAT_IR,                                                        // 87 TagTinker (INFRARED ESL)
   CAT_WIFI,                                                      // 88 CSI radar
   CAT_MESH,                                                      // 89 totem compass (ESP-NOW mesh)
-#ifndef EVIL_LITE
-  CAT_SUBGHZ, CAT_NFC, CAT_NFC,                                  // 90-92 subghz/nfc/chameleon(NFC)
-#endif
   CAT_BLE, CAT_BLE,                                              // 93-94 whisperpair/applesniff
   CAT_WIFI,                                                      // 95 wps auditor
   CAT_BLE, CAT_BLE,                                              // 96-97 beaconscan/gatt
-#ifndef EVIL_LITE
-  CAT_SUBGHZ,                                                    // 98 LoRaWAN
-#endif
   CAT_WIFI,                                                      // 99 wifi radar
 #ifndef EVIL_LITE
   CAT_NET,                                                       // 100 smb explorer (excluded on EVIL_LITE)
 #endif
-  CAT_MESH, CAT_MESH,                                            // 101-102 poisonmesh/core
-  CAT_IR,                                                        // 103 IR remote
   CAT_WIFI, CAT_WIFI, CAT_WIFI,                                  // 104-106 drone/csa/wpa3
   CAT_NET,                                                       // 107 mitm
 #ifndef EVIL_LITE
@@ -450,7 +409,6 @@ static uint8_t s_cats[] = {
   CAT_SYS,                                                       // 115 settings
   CAT_NET,                                                       // 116 download /evil (WiFi)
 #ifndef EVIL_LITE
-  CAT_SUBGHZ,                                                    // 117 nRF24 scanner (2.4GHz RF cap)
   CAT_MESH,                                                      // 118 nightsignal (Meshtastic)
 #endif
 };
@@ -468,12 +426,9 @@ const char* categoryName(uint8_t c) {
     case CAT_WIFI:   return "WiFi";
     case CAT_PORTAL: return "Portal";
     case CAT_BLE:    return "BLE";
-    case CAT_NFC:    return "NFC / RFID";
-    case CAT_SUBGHZ: return "Sub-GHz";
     case CAT_NET:    return "Network";
     case CAT_HID:    return "USB / HID";
     case CAT_GPS:    return "GPS";
-    case CAT_IR:     return "Infrared";
     case CAT_MESH:   return "Mesh / Comms";
     case CAT_UART:   return "UART / Shell";
     case CAT_SYS:    return "System";

@@ -49,8 +49,8 @@ case "$BOARD" in
     # sketch partitions.csv below (app0 = 0x340000 = 3.40MB), so it fits with ~260KB to spare and
     # NO module is dropped beyond the EVIL_LITE HAT set (this board has no HAT bus anyway).
     FQBN="m5stack:esp32:m5stack_stickc_plus:FlashSize=4M,PartitionScheme=custom"
-    # EVIL_LITE drops the HAT-dependent heavy modules (Cap Sub-GHz/NFC/LoRaWAN/Chameleon, ~1MB of
-    # code) so the firmware fits huge_app's 3MB app slot. Those need a CC1101/NFC/LoRa HAT the
+    # EVIL_LITE drops the HAT-dependent heavy modules (SSH, SMB, NightSignal and others, ~1MB of
+    # code) so the firmware fits huge_app's 3MB app slot. NightSignal needs a LoRa HAT the
     # StickC-Plus has no bus for anyway, so nothing usable is lost on this board.
     BOARDDEF="-DBOARD_STICKC_PLUS -DEVIL_BLE_DISABLED -DEVIL_LITE -DEVIL_HAS_LFS -DEVIL_GPS_BAUD=9600"
     ;;

@@ -6,9 +6,9 @@
 //     block as an Evil convenience for "any device". A FLAT file (groups at the
 //     root, no MAC key) is also accepted.
 //   - Per-bus objects reuse Bruce's names and keys, e.g.
-//       "CC1101_Pins": { "sck":40, "miso":39, "mosi":14, "cs":5, "io0":15, "io2":-1 }
-//     Evil extensions add keys Bruce lacks but Evil hardware needs (e.g. "rfsw"
-//     for the CC1101 Cap RF switch). A missing file, block, or key -> the caller's
+//       "LoRa_Pins": { "cs":5, "io0":4, "rst":3, "busy":6 }
+//     Evil extensions add keys Bruce lacks but Evil hardware needs (e.g. "rst"
+//     and "busy" for the SX1262). A missing file, block, or key -> the caller's
 //     default is returned, so stock boards stay byte-identical (0 behaviour change).
 //
 // No ArduinoJson dependency (V2 has none): a small, targeted scraper pulls the
@@ -91,7 +91,7 @@ inline int findInt(const String& s, int from, int to, const char* key, int def) 
 }
 
 // pin(group,key,def): device block (this MAC, else "*", else flat root) -> group
-// object -> integer key. Any miss returns def. group e.g. "CC1101_Pins".
+// object -> integer key. Any miss returns def. group e.g. "LoRa_Pins".
 inline int pin(const char* group, const char* key, int def) {
   ensureLoaded();
   const String& s = raw();
@@ -116,18 +116,6 @@ inline void loadLora(int& nss, int& irq, int& rst, int& busy) {
   irq  = pin("LoRa_Pins", "io0",  irq);
   rst  = pin("LoRa_Pins", "rst",  rst);
   busy = pin("LoRa_Pins", "busy", busy);
-}
-
-// Convenience: nRF24L01+ pins from "NRF24_Pins". Bruce keys: sck/miso/mosi on the
-// shared SPI bus, cs=CSN, io0=CE (Evil maps io0->CE, as the PINGEQUA Hydra RF /
-// cardputer-adv-cc1101-nrf24-auto-switch brucePins.conf does). io2/IRQ unused here.
-// Each arg keeps its value if the file/block/key is absent, so stock boards are unchanged.
-inline void loadNrf24(int& sck, int& miso, int& mosi, int& csn, int& ce) {
-  sck  = pin("NRF24_Pins", "sck",  sck);
-  miso = pin("NRF24_Pins", "miso", miso);
-  mosi = pin("NRF24_Pins", "mosi", mosi);
-  csn  = pin("NRF24_Pins", "cs",   csn);
-  ce   = pin("NRF24_Pins", "io0",  ce);
 }
 
 }  // namespace evilpins

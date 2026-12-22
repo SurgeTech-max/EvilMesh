@@ -129,24 +129,7 @@ static String s_chainArg;
 static String s_launchArg;   // argument visible to the module currently running
 static bool   s_jsonOut = false;   // V1 g_jsonOut: structured JSON output for query commands
 
-void nfcSerialConsole(const String& args);    // headless mini-PM3 HF console (defined in cap_nfc.h, registry TU)
-void st25SerialConsole(const String& args);   // headless ST25TB console (read/save/write/restore)
-void chameleonSerialConsole(const String& args);   // ChameleonUltra BLE console (connect/scan/...)
-void calypsoSerialConsole(const String& args);      // headless Calypso/ISO-14443-B layer-4 probe (V1 nfcb)
-bool irSerialConsole(const String& line);           // headless IR TX verbs (nec/necext/samsung/sirc/rc5/raw/file/power/dazzle)
-void relaySerialConsole(const String& args);         // headless NFC relay/emul console (relayb/vcard/relaystop/relaylog)
-int  nfcReadTagCode(char* out, int outLen);          // TagTinker bridge: one-shot NFC read (-1 no HAT / 0 no tag / 1 ok), defined in cap_nfc.h
 void wardrivingStatPrint();                          // V1 'wdstat' live counters (global mirror)
-#ifdef EVIL_LITE
-// On the reduced 4MB build the NFC/Chameleon modules are compiled out, so their serial-console
-// handlers have no definition. Stub them so pollSerial() still links; those commands no-op.
-void nfcSerialConsole(const String&) {}
-void st25SerialConsole(const String&) {}
-void chameleonSerialConsole(const String&) {}
-void calypsoSerialConsole(const String&) {}
-void relaySerialConsole(const String&) {}
-int  nfcReadTagCode(char*, int) { return -1; }   // no HAT on the reduced build
-#endif
 
 void kernelRequestModule(const char* name, const char* arg) {
   if (!name) return;
@@ -498,7 +481,7 @@ void Kernel::begin() {
   s_factory = registryFactories(rawCount);
   if (rawCount > 256) rawCount = 256;
   // Build the menu from ONLY the modules this board can actually run: a module whose required caps
-  // (e.g. CAP_HAT_BUS for Sub-GHz/NFC/LoRa, CAP_USB_HOST for BadUSB) aren't met would just hit the
+  // (e.g. CAP_HAT_BUS for LoRa, CAP_USB_HOST for BadUSB) aren't met would just hit the
   // "N/A capability missing" screen, so we never list it (user: don't show what can't work here).
   // s_slot[] maps the compacted menu index back to the real registry factory index.
   int catCnt = 0; uint8_t* cats = registryCategories(catCnt);
@@ -1012,33 +995,6 @@ static Nav pollSerial(int& runReq) {
           if (bytes > 20) break;
         }
       }
-      else if (cmd == "ir ls") {                 // V1 ir console: list /evil/ir/*.ir
-        File dir = SD.open("/evil/ir"); int n = 0;
-        if (dir) { for (File e = dir.openNextFile(); e; e = dir.openNextFile()) {
-          String nm = e.name(); if (nm.endsWith(".ir")) { Serial.printf("ir  %s\n", nm.c_str()); n++; } e.close(); }
-          dir.close(); }
-        Serial.printf("ir ls: %d file(s)\n", n);
-      }
-      else if (cmd.startsWith("ir add ")) {      // V1 'ir add <name>': receive a .ir over serial
-        String name = cmd.substring(7); name.trim();
-        int sl = name.lastIndexOf('/'); if (sl >= 0) name = name.substring(sl + 1);   // basename
-        if (!name.endsWith(".ir")) name += ".ir";
-        storage().mkdirs("/evil/ir");
-        String path = "/evil/ir/" + name, body; int nlines = 0; uint32_t last = millis();
-        Serial.println("ir add: send .ir lines, end with a line 'EOF' (15s idle timeout)");
-        while (millis() - last < 15000) {
-          if (Serial.available()) {
-            String ln = Serial.readStringUntil('\n'); ln.replace("\r", "");
-            if (ln == "EOF") break;
-            body += ln; body += "\n"; nlines++; last = millis();
-          }
-        }
-        storage().writeText(path.c_str(), body);
-        Serial.printf("ir add: wrote %s (%d lines)\n", path.c_str(), nlines);
-      }
-      else if (cmd == "ir" || cmd.startsWith("ir ")) {   // V1 global IR TX console (ls/add handled above)
-        irSerialConsole(cmd);
-      }
       // ---- SMB serial console (V1 smb_* -> V2 'smb <sub>'), via smb2v::Smb2 ----
       else if (cmd.startsWith("smb")) {
         String rest = cmd.length() > 3 ? cmd.substring(4) : String(""); rest.trim();
@@ -1380,16 +1336,6 @@ static Nav pollSerial(int& runReq) {
             }
           }
         } else Serial.println("smb: unknown; try 'smb help'");
-      }
-      // ---- NFC headless HF console (V1 nfc <sub>): search / raw / reg / field ----
-      else if (cmd == "nfc" || cmd.startsWith("nfc ")) {
-        nfcSerialConsole(cmd.length() > 4 ? cmd.substring(4) : String(""));
-      }
-      else if (cmd == "st25" || cmd.startsWith("st25 ")) {
-        st25SerialConsole(cmd.length() > 5 ? cmd.substring(5) : String(""));
-      }
-      else if (cmd == "chameleon" || cmd.startsWith("chameleon ")) {
-        chameleonSerialConsole(cmd.length() > 9 ? cmd.substring(10) : String(""));
       }
       // ---- Drone RemoteID serial console (V1 drone <sub>), via drone_detail -----
       else if (cmd.startsWith("drone")) {
@@ -1745,15 +1691,6 @@ static Nav pollSerial(int& runReq) {
       else if (cmd == "ciw_start")      { kernelRequestModule("CIW Zeroclick");        Serial.println(F("[RUN] CIW Zeroclick")); }
       else if (cmd == "mjpeg_list" || cmd.startsWith("mjpeg")) { String a = cmd.startsWith("mjpeg ") ? cmd.substring(6) : String(""); a.trim(); kernelRequestModule("CCTV Toolkit", a.c_str()); Serial.println(F("[RUN] CCTV Toolkit")); }
       else if (cmd == "cast_reset_videos" || cmd.startsWith("castv2")) { String a = cmd.startsWith("castv2 ") ? cmd.substring(7) : String(""); a.trim(); kernelRequestModule("Casting Chrome", a.c_str()); Serial.println(F("[RUN] Casting Chrome")); }
-      else if (cmd.startsWith("tag ") || cmd == "tag") { String a = cmd.length() > 4 ? cmd.substring(4) : String(""); a.trim(); kernelRequestModule("TagTinker ESL", a.c_str()); Serial.println(F("[RUN] TagTinker ESL")); }
-      else if (cmd == "nfcb" || cmd.startsWith("nfcb ")) {   // V1 headless Calypso/ISO-B console
-        calypsoSerialConsole(cmd.length() > 4 ? cmd.substring(5) : String(""));
-      }
-      else if (cmd == "relayb")         { relaySerialConsole(""); }        // V1 NFC relay side B (blocking; in-loop 'relaystop' breaks)
-      else if (cmd == "relaystop")      { relaySerialConsole("stop"); }
-      else if (cmd == "relaylog clear") { relaySerialConsole("log clear"); }
-      else if (cmd == "relaylog")       { relaySerialConsole("log"); }
-      else if (cmd.startsWith("vcard")) { relaySerialConsole(cmd); }       // vcard<N> emulate profile N
       else if (cmd.startsWith("wigle_up")) { String a = cmd.length() > 8 ? cmd.substring(9) : String(""); a.trim(); kernelRequestModule("Wigle", a.c_str()); Serial.println(F("[RUN] Wigle (upload)")); }
       else if (cmd == "wdstat") { wardrivingStatPrint(); }   // V1 live counters (global mirror)
       else if (cmd == "help") {   // V1 ino:4190 full manual, byte-faithful
@@ -1761,9 +1698,9 @@ static Nav pollSerial(int& runReq) {
         Serial.println(F("HOW TO USE: type ONE command below, then press Enter. The reply"));
         Serial.println(F("prints right here. Words in <..> are values YOU fill in; [..] is"));
         Serial.println(F("optional. Some tools are their own console with extra commands:"));
-        Serial.println(F("type the name + ' help', e.g.  nfc help   smb_test   tag help"));
+        Serial.println(F("type the name + ' help', e.g.  drone help   smb_test"));
         Serial.println(F("NEW HERE? try:  sysinfo   (device status) ->  scan_wifi   (see"));
-        Serial.println(F("networks) ->  nfc search   (read a card on the Cap NFC HAT)."));
+        Serial.println(F("networks) ->  help."));
         Serial.println(F("Only use the attack tools on gear you are allowed to test."));
         Serial.println(F("-----------------------------------------------------------------"));
         Serial.println(F("[AUTOMATION / NAV]  drive the Cardputer's screen over serial"));
@@ -1802,17 +1739,8 @@ static Nav pollSerial(int& runReq) {
         Serial.println(F("  probe_attack / stop_probe_attack"));
         Serial.println(F("  probe_sniffing / stop_probe_sniffing"));
         Serial.println(F("  list_probes / select_probes <i> / karma_auto"));
-        Serial.println(F("[NFC RELAY] (Cap NFC)"));
-        Serial.println(F("  relayb                   - start relay side B"));
-        Serial.println(F("  vcard<N>                 - emulate card profile N"));
-        Serial.println(F("  relaystop                - stop relay/emulation"));
-        Serial.println(F("  relaylog [clear]         - show or clear the relay log"));
         Serial.println(F("[CIW zeroclick]  push fake update/pairing popups to phones"));
         Serial.println(F("  ciw_start / ciw_stop / ciw_status"));
-        Serial.println(F("[TagTinker ESL]  electronic shelf-label (price tag) control"));
-        Serial.println(F("  tag blink|blink_alert|debug|page <N>"));
-        Serial.println(F("  tag led <BARCODE> [s] / tag text <BARCODE> msg"));
-        Serial.println(F("  tag rawsend N HH HH.. / tag help"));
         Serial.println(F("[SMB EXPLORER]  browse/attack Windows file shares (paths use \\)"));
         Serial.println(F("  smb_discover             - ARP sweep /24 + 445 probe -> hosts"));
         Serial.println(F("  smb_test [ip] [guest]    - neg/auth/enum/list-root pipeline"));
@@ -1839,12 +1767,7 @@ static Nav pollSerial(int& runReq) {
         Serial.println(F("  sd write <file> <text>   - overwrite an SD file with one line"));
         Serial.println(F("  sd rm|mkdir|rmdir <path> - delete file / make or remove a dir"));
         Serial.println(F("  set_wigle apiname:token  - save Wigle API creds to SD"));
-        Serial.println(F("[NFC / BLE CONSOLES]  (type '<name> help' for subcommands)"));
-        Serial.println(F("  nfc <cmd>       - mini-PM3 HF: search/read/mfc/emv/ul/desfire/apdu/raw/reg/field"));
-        Serial.println(F("  nfcb <cmd>      - Calypso/ISO-B debug: strategies/dump/decode/scan/apdu/reg"));
-        Serial.println(F("  chameleon <cmd> - ChameleonUltra over BLE: connect/scan/dump/emulate/lfclone"));
-        Serial.println(F("  st25 <cmd>      - ST25TB/SRI: read/write/restore/tear (recharge PoC)"));
-        Serial.println(F("  ir <cmd>        - IR TX (GPIO44): nec/necext/samsung/sirc/rc5/raw/file/power/dazzle/add/ls"));
+        Serial.println(F("[CONSOLES]  (type '<name> help' for subcommands)"));
         Serial.println(F("  drone <cmd>     - Drone RemoteID passive detect (OpenDroneID): wifi/ble/list"));
         Serial.println(F("  csa <cmd>       - CSA channel-switch attack: csa <bssid> <ch> [ssid]"));
         Serial.println(F("  sae <cmd>       - WPA3/SAE: sae check | sae flood <bssid> <ch>"));

@@ -22,12 +22,9 @@ inline Color catColor(uint8_t c) {
     case CAT_WIFI:   return color::Blue;     // 0x001F
     case CAT_PORTAL: return color::Purple;   // 0x780F
     case CAT_BLE:    return color::Cyan;      // 0x07FF
-    case CAT_NFC:    return color::Orange;    // 0xFDA0
-    case CAT_SUBGHZ: return color::Magenta;   // 0xF81F (pink)
     case CAT_NET:    return color::Green;      // 0x07E0
     case CAT_HID:    return 0x2E97;            // teal (computed)
     case CAT_GPS:    return color::Yellow;     // 0xFFE0 (lime)
-    case CAT_IR:     return color::Red;        // 0xF800
     case CAT_MESH:   return 0xB81F;            // violet (computed)
     case CAT_UART:   return 0x7FE0;            // chartreuse (terminal lime)
     case CAT_SYS:    return color::Gray;       // 0x8410

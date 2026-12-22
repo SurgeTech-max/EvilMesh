@@ -499,7 +499,7 @@ startStream();
 )RAWHTML";
 
 static const char ADMIN_HTML[] PROGMEM = R"RAWHTML(
-<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Admin</title><style>:root{--bg0:#0b1020;--bg1:#0f1a33;--card:rgba(255,255,255,.10);--card2:rgba(255,255,255,.14);--txt:#e9eefc;--mut:rgba(233,238,252,.72);--st:rgba(255,255,255,.14);--acc:#4c7dff;--r:16px;--sh:0 18px 60px rgba(0,0,0,.42)}@media(prefers-color-scheme:light){:root{--bg0:#f4f7ff;--bg1:#eef2ff;--card:rgba(255,255,255,.92);--card2:rgba(255,255,255,.98);--txt:#0e1730;--mut:rgba(14,23,48,.66);--st:rgba(14,23,48,.12);--sh:0 18px 60px rgba(14,23,48,.14)}}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:22px;color:var(--txt);font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial;background:radial-gradient(1200px 600px at 15% 10%,rgba(76,125,255,.35),transparent 60%),radial-gradient(900px 500px at 85% 20%,rgba(40,215,198,.22),transparent 55%),linear-gradient(160deg,var(--bg0),var(--bg1))}.m{width:100%;max-width:520px;background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--st);border-radius:var(--r);box-shadow:var(--sh);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);overflow:hidden}.h{padding:18px 18px 12px;border-bottom:1px solid var(--st)}.t{margin:0;font-size:18px;letter-spacing:.2px}.s{margin:5px 0 0;font-size:13px;color:var(--mut)}.g{padding:12px;display:grid;gap:10px}a.i{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 12px;border-radius:14px;text-decoration:none;color:var(--txt);background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.10);transition:transform .10s ease,background .15s ease,border-color .15s ease,box-shadow .15s ease;outline:none}a.i:after{content:"›";font-size:20px;opacity:.7;line-height:1}a.i:hover{transform:translateY(-1px);background:rgba(255,255,255,.10);border-color:rgba(255,255,255,.18);box-shadow:0 10px 22px rgba(0,0,0,.22)}a.i:active{transform:translateY(0) scale(.995)}a.i:focus-visible{box-shadow:0 0 0 3px rgba(76,125,255,.35),0 10px 22px rgba(0,0,0,.22);border-color:rgba(76,125,255,.55)}.k{display:flex;flex-direction:column;min-width:0}.l{font-weight:650;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.p{font-size:12px;color:var(--mut);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.f{padding:10px 12px 14px;border-top:1px solid var(--st);color:var(--mut);font-size:12px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}@media(max-width:420px){body{padding:16px}.g{padding:10px}.p{display:none}}</style><body><div class=m><div class=h><h2 class=t>Evil Admin Console</h2><p class=s>Quick actions and monitoring</p></div><div class=g><a class=i href=/credentials><span class=k><span class=l>Credentials</span><span class=p>View and manage stored credentials</span></span></a><a class=i href=/uploadhtmlfile><span class=k><span class=l>Upload to SD</span><span class=p>Upload files to the SD card</span></span></a><a class=i href=/check-sd-file><span class=k><span class=l>Browse SD</span><span class=p>List, open, and verify SD contents</span></span></a><a class=i href=/setup-portal><span class=k><span class=l>Setup Portal</span><span class=p>Configure portal settings</span></span></a><a class=i href=/list-badusb-scripts><span class=k><span class=l>Run Script</span><span class=p>List and execute an existing script</span></span></a><a class=i href=/scan-network><span class=k><span class=l>Scan Network</span><span class=p>Fast discovery and inventory</span></span></a><a class=i href=/monitor-status><span class=k><span class=l>Monitor Status</span><span class=p>Resources, uptime, and events</span></span></a><a class=i href=/navigator><span class=k><span class=l>Navigator</span><span class=p>Live screen view and remote control</span></span></a><a class=i href=/ciw><span class=k><span class=l>CIW Zeroclick</span><span class=p>SSID injection testing framework</span></span></a><a class=i href=/tt><span class=k><span class=l>TagTinker ESL</span><span class=p>IR shelf label control and image prep</span></span></a></div><div class=f><span>WebUI v2</span><span>Responsive • Dark mode • Accessible</span></div></div></html>
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Admin</title><style>:root{--bg0:#0b1020;--bg1:#0f1a33;--card:rgba(255,255,255,.10);--card2:rgba(255,255,255,.14);--txt:#e9eefc;--mut:rgba(233,238,252,.72);--st:rgba(255,255,255,.14);--acc:#4c7dff;--r:16px;--sh:0 18px 60px rgba(0,0,0,.42)}@media(prefers-color-scheme:light){:root{--bg0:#f4f7ff;--bg1:#eef2ff;--card:rgba(255,255,255,.92);--card2:rgba(255,255,255,.98);--txt:#0e1730;--mut:rgba(14,23,48,.66);--st:rgba(14,23,48,.12);--sh:0 18px 60px rgba(14,23,48,.14)}}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:22px;color:var(--txt);font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial;background:radial-gradient(1200px 600px at 15% 10%,rgba(76,125,255,.35),transparent 60%),radial-gradient(900px 500px at 85% 20%,rgba(40,215,198,.22),transparent 55%),linear-gradient(160deg,var(--bg0),var(--bg1))}.m{width:100%;max-width:520px;background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--st);border-radius:var(--r);box-shadow:var(--sh);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);overflow:hidden}.h{padding:18px 18px 12px;border-bottom:1px solid var(--st)}.t{margin:0;font-size:18px;letter-spacing:.2px}.s{margin:5px 0 0;font-size:13px;color:var(--mut)}.g{padding:12px;display:grid;gap:10px}a.i{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 12px;border-radius:14px;text-decoration:none;color:var(--txt);background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.10);transition:transform .10s ease,background .15s ease,border-color .15s ease,box-shadow .15s ease;outline:none}a.i:after{content:"›";font-size:20px;opacity:.7;line-height:1}a.i:hover{transform:translateY(-1px);background:rgba(255,255,255,.10);border-color:rgba(255,255,255,.18);box-shadow:0 10px 22px rgba(0,0,0,.22)}a.i:active{transform:translateY(0) scale(.995)}a.i:focus-visible{box-shadow:0 0 0 3px rgba(76,125,255,.35),0 10px 22px rgba(0,0,0,.22);border-color:rgba(76,125,255,.55)}.k{display:flex;flex-direction:column;min-width:0}.l{font-weight:650;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.p{font-size:12px;color:var(--mut);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.f{padding:10px 12px 14px;border-top:1px solid var(--st);color:var(--mut);font-size:12px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}@media(max-width:420px){body{padding:16px}.g{padding:10px}.p{display:none}}</style><body><div class=m><div class=h><h2 class=t>Evil Admin Console</h2><p class=s>Quick actions and monitoring</p></div><div class=g><a class=i href=/credentials><span class=k><span class=l>Credentials</span><span class=p>View and manage stored credentials</span></span></a><a class=i href=/uploadhtmlfile><span class=k><span class=l>Upload to SD</span><span class=p>Upload files to the SD card</span></span></a><a class=i href=/check-sd-file><span class=k><span class=l>Browse SD</span><span class=p>List, open, and verify SD contents</span></span></a><a class=i href=/setup-portal><span class=k><span class=l>Setup Portal</span><span class=p>Configure portal settings</span></span></a><a class=i href=/list-badusb-scripts><span class=k><span class=l>Run Script</span><span class=p>List and execute an existing script</span></span></a><a class=i href=/scan-network><span class=k><span class=l>Scan Network</span><span class=p>Fast discovery and inventory</span></span></a><a class=i href=/monitor-status><span class=k><span class=l>Monitor Status</span><span class=p>Resources, uptime, and events</span></span></a><a class=i href=/navigator><span class=k><span class=l>Navigator</span><span class=p>Live screen view and remote control</span></span></a><a class=i href=/ciw><span class=k><span class=l>CIW Zeroclick</span><span class=p>SSID injection testing framework</span></span></a></div><div class=f><span>WebUI v2</span><span>Responsive • Dark mode • Accessible</span></div></div></html>
 )RAWHTML";
 
 inline void handleNavigator() { if (!guardAdmin()) return; if (g_srv) g_srv->send_P(200, "text/html", NAV_HTML); }
@@ -1303,13 +1303,12 @@ inline void handleScanStatus() {
   g_srv->send(200, "text/plain", webScanRunning() ? "running" : "done");
 }
 
-// The big V1 subsystems (CIW dashboard+APIs, TagTinker ESL cluster, dead-drop/siphon/wpad)
-// are each ported in their own header (portal_ciw.h / portal_tt.h / portal_misc.h), #included
+// The big V1 subsystems (CIW dashboard+APIs, dead-drop/siphon/wpad)
+// are each ported in their own header (portal_ciw.h / portal_misc.h), #included
 // at global scope AFTER this namespace closes so they can pull in their backend modules. Their
 // route-registration functions are forward-declared here so registerExtraRoutes() (inline, same
 // TU) can call them; the definitions arrive with those includes.
 void registerCiwRoutes(WebServer& s);
-void registerTtRoutes(WebServer& s);
 void registerMiscRoutes(WebServer& s);
 
 // Wire every extra admin route. Called once per server (both registration paths), each of
@@ -1319,7 +1318,6 @@ inline void registerExtraRoutes(WebServer& s) {
   s.on("/scan-network", HTTP_GET, handleScanNetwork);
   s.on("/scan-status",  HTTP_GET, handleScanStatus);
   registerCiwRoutes(s);    // /ciw + /api/ciw/*
-  registerTtRoutes(s);     // /tt + /tt/quagga.min.js + /tt/api/*
   registerMiscRoutes(s);   // dead-drop convenience routes + /siphon + /wpad.dat + /upload-ui
 
   // V1 captive-portal OS-detection probes: 302-redirect to "/" so iOS/Android/Windows/Chrome
@@ -1372,7 +1370,7 @@ inline void registerRoutes(WebServer& s) {
   s.on("/nav-screen", HTTP_GET, handleNavScreen);  // live framebuffer (RGB565)
   s.on("/nav-input",  HTTP_GET,  handleNavInput);  // remote d-pad / keyboard
   s.on("/nav-input",  HTTP_POST, handleNavInput);
-  registerExtraRoutes(s);   // V1 parity: badusb/scan/ciw/tt/dd/siphon admin actions
+  registerExtraRoutes(s);   // V1 parity: badusb/scan/ciw/dd/siphon admin actions
   s.onNotFound(handleNotFound);
   done = true;
 }
@@ -1559,7 +1557,7 @@ class CaptivePortalModule : public Module {
         s_srv.on("/nav-screen", HTTP_GET, portal_run_detail::handleNavScreen); // live framebuffer
         s_srv.on("/nav-input",  HTTP_GET,  portal_run_detail::handleNavInput); // remote d-pad/keyboard
         s_srv.on("/nav-input",  HTTP_POST, portal_run_detail::handleNavInput);
-        portal_run_detail::registerExtraRoutes(s_srv);   // V1 parity: badusb/scan/ciw/tt/dd/siphon
+        portal_run_detail::registerExtraRoutes(s_srv);   // V1 parity: badusb/scan/ciw/dd/siphon
         s_srv.onNotFound(portal_run_detail::handleNotFound);
         s_routesDone = true;
       }
@@ -1915,8 +1913,7 @@ class CloneDetailsModule : public Module {
 
 // ---- V1 portal-parity subsystems, each ported in its own header. Included at GLOBAL scope
 // (after namespace evil closes) so each reopens evil::portal_run_detail cleanly and pulls in its
-// own backend module (ciw.h / tagtinker.h / dead_drop.h). They define the handlers and the
+// own backend module (ciw.h / dead_drop.h). They define the handlers and the
 // register*Routes() forward-declared above, which registerExtraRoutes() calls on both servers. ----
 #include "portal_ciw.h"    // /ciw + /api/ciw/*            (wires to wifi/ciw.h)
-#include "portal_tt.h"     // /tt + /tt/quagga.min.js + /tt/api/*  (wires to ble/tagtinker.h)
 #include "portal_misc.h"   // dead-drop convenience + /siphon + /wpad.dat + /upload-ui
