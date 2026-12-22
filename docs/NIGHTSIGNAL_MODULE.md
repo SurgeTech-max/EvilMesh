@@ -1,6 +1,6 @@
 # NightSignal, as an Evil module
 
-NightSignal 1.2 for the Cap LoRa-1262 on the Cardputer-Adv: menu **Mesh → NightSignal**. It speaks Meshtastic on the air,
+NightSignal 1.2 for the Cap LoRa-1262 on the Cardputer-Adv: menu **Mesh / Comms → NightSignal**. It speaks Meshtastic on the air,
 unchanged, with stock Meshtastic nodes and with NightSignal and NightGlass.
 
 **Nothing here has been tried on a device.** It builds, and the computer-side tests pass. The radio code (`meshradio.cpp`)
