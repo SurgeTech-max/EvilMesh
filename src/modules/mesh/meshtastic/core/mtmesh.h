@@ -22,8 +22,8 @@
 #include "mtradio.h"
 #include "mttele.h"
 
-static const int MT_NODES = 64;                       // nodes remembered (the oldest heard goes first)
-static const int MT_CHAT = 32;                        // texts kept for the screen
+static const int MT_NODES = 40;                       // nodes remembered (the oldest heard goes first)
+static const int MT_CHAT = 16;                        // texts kept for the screen
 // (NightSignal 1.1: 40 and 16 before.) What NightGlass has room for, and so what goes into the files both use; the rest is
 // kept in /nightsignal/.
 static const int MT_NODES_SHARED = 40;

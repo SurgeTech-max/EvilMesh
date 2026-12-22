@@ -1,3 +1,4 @@
+#include "scratch.h"
 #include "mtmqtt.h"
 #include "mtmesh.h"
 
@@ -1003,8 +1004,8 @@ static bool cardDue(const MtMesh* m, uint32_t nowMs) {
 }
 // (1.46) What `d` takes in a frame as seal() sends it, flags field and all (too large to encode: more than any frame).
 static int dataSize(const MtData* d) {
-    static MtData x;
-    static uint8_t tmp[MT_FRAME_MAX];
+    MT_WORK(MtData, x);
+    MT_WORK(uint8_t[MT_FRAME_MAX], tmp);
     x = *d;
     x.hasBitfield = true;
     x.bitfield |= 1u;
@@ -1111,7 +1112,7 @@ static int32_t roundPos(int32_t v, uint32_t bits) {
 static int seal(MtMesh* m, uint32_t to, uint32_t id, bool wantAck, uint8_t hops, const MtData* d0, uint8_t* frame, int cap,
                 uint8_t ch = 0, bool pki = false, uint32_t nowMs = 0) {
     // (1.41) As a Meshtastic node sends everything: the bitfield present, "OK to MQTT" (bit 0) as set (off to start with)
-    static MtData dd;
+    MT_WORK(MtData, dd);
     dd = *d0;
     dd.hasBitfield = true;
     // bit 0 "OK to MQTT" as set, bit 1 "wants a response" as Meshtastic's router sets them (Router.cpp, 2.8.3)
@@ -1546,7 +1547,7 @@ static bool neighDue(const MtMesh* m, uint32_t nowMs) {
 }
 bool mtmPhoneNeighbours(MtMesh* m, uint32_t nowMs, uint32_t unixNow, uint32_t reqId) {
     if (!m->app.neigh) return false;
-    static MtPhonePacket p;
+    MT_WORK(MtPhonePacket, p);
     memset(&p, 0, sizeof(p));
     p.d.len = neighEncode(m, nowMs, p.d.payload, sizeof(p.d.payload));
     if (p.d.len <= 0) return false;
@@ -1926,8 +1927,8 @@ static uint8_t answerHops(const MtMesh* m, const MtAir* a, bool modern) {   // M
 static void ackTo(MtMesh* m, uint32_t to, uint32_t requestId, uint32_t nowMs, uint8_t ch, uint32_t err, uint8_t hops, bool again) {
     if (m->mqttIn) {                                         // (1.46) it came from the MQTT server: acknowledged the way it
         if (err) return;                                     // came (if uplink is on), never over the air
-        static MtData d;
-        static uint8_t frame[MT_FRAME_MAX];
+        MT_WORK(MtData, d);
+        MT_WORK(uint8_t[MT_FRAME_MAX], frame);
         memset(&d, 0, sizeof(d));
         d.portnum = MT_PORT_ROUTING;
         d.requestId = requestId;
@@ -2068,7 +2069,7 @@ static bool sigCheck(MtMesh* m, const MtAir* a, const MtData* d, uint32_t nowMs,
     if (d->sigLen == 0) return true;                         // not signed: taken (2.8's Balanced)
     if (d->sigLen != MT_SIG_SIZE) { m->sigBad++; return false; }   // damaged
     const MtNodeRec* r = nodeFind(m, a->from);
-    static MtUser u;
+    MT_WORK(MtUser, u);
     const bool card = d->portnum == MT_PORT_NODEINFO;
     const bool cardKey = card && mtUserDecode(d->payload, d->len, &u) && u.publicKeyLen == 32;
     const uint8_t* key = r && r->hasKey ? r->key : nullptr;
@@ -2121,8 +2122,8 @@ static bool ackWanted(const MtMesh* m, const MtAir* a, const MtData* d) {
 // Meshtastic's relays add theirs (towards the target, or on the way back when it answers one). The new frame's length, 0:
 // passed on as it is.
 static int traceHop(MtMesh* m, const MtAir* a, const MtData* d, uint8_t ch, float snr, uint8_t* out, int cap) {
-    static MtAir a2;
-    static MtData d2;
+    MT_WORK(MtAir, a2);
+    MT_WORK(MtData, d2);
     MtRoute rt;
     if (!mtRouteDecode(d->payload, d->len, &rt)) return 0;
     mtRouteStep(&rt, d->requestId == 0, hopsAway(a, d->hasBitfield), snr, m->myNum);
@@ -2134,8 +2135,8 @@ static int traceHop(MtMesh* m, const MtAir* a, const MtData* d, uint8_t ch, floa
 }
 
 MtRx mtmOnFrame(MtMesh* m, const uint8_t* f, int n, int rssi, float snr, uint32_t nowMs, uint32_t unixNow) {
-    static MtAir a;                                          // (kept off the stack: about 260 bytes)
-    static uint8_t plain[MT_FRAME_MAX];
+    MT_WORK(MtAir, a);                                        // (kept off the stack: about 260 bytes)
+    MT_WORK(uint8_t[MT_FRAME_MAX], plain);
     MtData d;
     bool sigOk = false;                                      // (1.45) its signature verified
     const uint8_t* const air = f;                            // (1.46) as heard
@@ -2195,7 +2196,7 @@ MtRx mtmOnFrame(MtMesh* m, const uint8_t* f, int n, int rssi, float snr, uint32_
         }
         if (a.from == m->myNum) return ownHeard(m, &a, unixNow, nowMs, rssi, snr);
         if (!sigCheck(m, &a, &d, nowMs, &sigOk)) return MTR_REFUSED;   // (1.45) before it is passed on or remembered
-        static uint8_t traced[MT_FRAME_MAX];                 // (1.46) a traceroute passed on carries this device as a hop
+        MT_WORK(uint8_t[MT_FRAME_MAX], traced);                 // (1.46) a traceroute passed on carries this device as a hop
         const int tl = m->relayOn && !m->mqttIn && d.portnum == MT_PORT_TRACEROUTE && a.to != m->myNum ? traceHop(m, &a, &d, ch, snr, traced, sizeof(traced)) : 0;
         if (tl > 0) { f = traced; n = tl; }
         if (!m->mqttIn) relayHeard(m, f, n, &a, snr, nowMs, true);   // (1.44) role CLIENT: passed on? (every copy is looked at)
@@ -2717,7 +2718,7 @@ void mtmWaypointsExpire(MtMesh* m, uint32_t unixNow) {
 
 void mtmPhoneEnv(MtMesh* m, uint32_t unixNow) {
     if (m->env.kind != MT_TELE_ENV) return;
-    static MtPhonePacket p;
+    MT_WORK(MtPhonePacket, p);
     memset(&p, 0, sizeof(p));
     p.from = m->myNum;
     p.to = MT_BROADCAST;

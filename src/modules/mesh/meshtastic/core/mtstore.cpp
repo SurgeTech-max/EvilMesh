@@ -1,3 +1,4 @@
+#include "scratch.h"
 #include "mtstore.h"
 
 #include <stdio.h>
@@ -136,7 +137,7 @@ bool mtsChatParse(const char* line, MtChat* c) {
         {false, 0, MTC_FAILED}, {false, 0, 1}, {false, 0, 15}, {true, 0, 0xFFFFFFFFll}};
     for (int i = 1; i < 9; i++)
         if (!num(f[i], l[i], R[i].hex, R[i].lo, R[i].hi, &v[i])) return false;
-    static MtChat t;                                         // (about 240 bytes: off the stack)
+    MT_WORK(MtChat, t);                                        // (about 240 bytes: off the stack)
     memset(&t, 0, sizeof(t));
     if (!getHex(f[9], l[9], t.text, (int)sizeof(t.text)) || !t.text[0]) return false;
     if (l[10] && !getHex(f[10], l[10], t.emo, (int)sizeof(t.emo))) return false;

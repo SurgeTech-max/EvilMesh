@@ -11,7 +11,7 @@ set -e
 cd "$(dirname "$0")/../.."
 export MT_TEST_OUT="${MT_TEST_OUT:-/tmp/evil_mt_tests}"; mkdir -p $MT_TEST_OUT/stress
 CXX="g++ -std=gnu++17 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all"
-SRC="src/modules/mesh/meshtastic/core/aes.cpp src/modules/mesh/meshtastic/core/aesccm.cpp src/modules/mesh/meshtastic/core/sha256.cpp src/modules/mesh/meshtastic/core/mtnode.cpp src/modules/mesh/meshtastic/core/mtchan.cpp src/modules/mesh/meshtastic/core/mtpki.cpp src/modules/mesh/meshtastic/core/mtradio.cpp src/modules/mesh/meshtastic/core/mttele.cpp src/modules/mesh/meshtastic/core/mtphone.cpp src/modules/mesh/meshtastic/core/x25519.cpp src/modules/mesh/meshtastic/core/ed25519.cpp src/modules/mesh/meshtastic/core/pb.cpp src/modules/mesh/meshtastic/core/quicktext.cpp src/modules/mesh/meshtastic/core/mtmqtt.cpp"
+SRC="src/modules/mesh/meshtastic/core/aes.cpp src/modules/mesh/meshtastic/core/aesccm.cpp src/modules/mesh/meshtastic/core/sha256.cpp src/modules/mesh/meshtastic/core/mtnode.cpp src/modules/mesh/meshtastic/core/mtchan.cpp src/modules/mesh/meshtastic/core/mtpki.cpp src/modules/mesh/meshtastic/core/mtradio.cpp src/modules/mesh/meshtastic/core/mttele.cpp src/modules/mesh/meshtastic/core/mtphone.cpp src/modules/mesh/meshtastic/core/x25519.cpp src/modules/mesh/meshtastic/core/scratch.cpp src/modules/mesh/meshtastic/core/ed25519.cpp src/modules/mesh/meshtastic/core/pb.cpp src/modules/mesh/meshtastic/core/quicktext.cpp src/modules/mesh/meshtastic/core/mtmqtt.cpp"
 MUTANTS="history hop cancel budget verdict acked spacing"
 if [ "$1" = "mutate" ] && [ -z "$2" ]; then                 # (1.46) four at a time: they share nothing
     echo $MUTANTS | tr ' ' '\n' | xargs -P 4 -I{} tools/meshtastic/mt_relay_stress.sh mutate {}

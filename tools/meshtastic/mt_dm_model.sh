@@ -10,7 +10,7 @@ cd "$(dirname "$0")/../.."
 if [ "$1" = "sweep" ]; then
     RUNS=${2:-60}; FIRST=${3:-5001}
     D=${MT_TEST_OUT:-/tmp/evil_mt_tests}/dmmodel/sweep; mkdir -p $D
-    FILES="aes.cpp aesccm.cpp sha256.cpp mtnode.cpp mtchan.cpp mtpki.cpp mtradio.cpp mttele.cpp mtphone.cpp x25519.cpp ed25519.cpp pb.cpp quicktext.cpp mtmqtt.cpp mtmesh.cpp"
+    FILES="aes.cpp aesccm.cpp sha256.cpp mtnode.cpp mtchan.cpp mtpki.cpp mtradio.cpp mttele.cpp mtphone.cpp x25519.cpp scratch.cpp ed25519.cpp pb.cpp quicktext.cpp mtmqtt.cpp mtmesh.cpp"
     src=""; for f in $FILES; do src="$src src/modules/mesh/meshtastic/core/$f"; done
     jobs=0
     echo "tries,extra_ms,jitter_ms,relayed_wait_ms,CSV,version,sent,arrived,delivered,failed_arrived,failed_lost,relayed_arrived,relayed_lost,heard,air_all_ms,air_cp_ms"
@@ -30,7 +30,7 @@ FIRST=${2:-1}
 D=${MT_TEST_OUT:-/tmp/evil_mt_tests}/dmmodel
 mkdir -p $D
 CXX="g++ -std=gnu++17 -O2"
-FILES="aes.cpp aesccm.cpp sha256.cpp mtnode.cpp mtchan.cpp mtpki.cpp mtradio.cpp mttele.cpp mtphone.cpp x25519.cpp ed25519.cpp pb.cpp quicktext.cpp mtmqtt.cpp mtmesh.cpp"
+FILES="aes.cpp aesccm.cpp sha256.cpp mtnode.cpp mtchan.cpp mtpki.cpp mtradio.cpp mttele.cpp mtphone.cpp x25519.cpp scratch.cpp ed25519.cpp pb.cpp quicktext.cpp mtmqtt.cpp mtmesh.cpp"
 build() {   # name, source folder, MODEL_V, extra flags
     src=""
     for f in $FILES; do [ -f $2/$f ] && src="$src $2/$f"; done   # (an older version has fewer files)

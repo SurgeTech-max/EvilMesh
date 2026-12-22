@@ -1,3 +1,4 @@
+#include "scratch.h"
 #include "x25519.h"
 
 #include <string.h>
@@ -103,8 +104,11 @@ bool x25519IsZero(const uint8_t k[32]) {
 
 void x25519(uint8_t out[32], const uint8_t scalar[32], const uint8_t point[32]) {
     // (kept off the stack: about 2 KB, and the Cardputer's loop task has 8 KB; called from one task only)
-    static uint8_t k[32];
-    static Fe x1, x2, z2, x3, z3, a, aa, b, bb, e, c, d, da, cb, t;
+    MT_WORK(uint8_t[32], k);
+    struct Work { Fe x1, x2, z2, x3, z3, a, aa, b, bb, e, c, d, da, cb, t; };
+    MT_WORK(Work, w);
+    Fe &x1 = w.x1, &x2 = w.x2, &z2 = w.z2, &x3 = w.x3, &z3 = w.z3, &a = w.a, &aa = w.aa, &b = w.b, &bb = w.bb, &e = w.e, &c = w.c, &d = w.d,
+       &da = w.da, &cb = w.cb, &t = w.t;
     memcpy(k, scalar, 32);
     x25519Clamp(k);
     feUnpack(x1, point);
