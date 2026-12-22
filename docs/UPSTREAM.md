@@ -21,7 +21,8 @@ The first commit is `569a8ac` (NightSignal 1.2: NightGlass 1.46.1's delivery and
 3. `tools/meshtastic/core.sh take $NS [commit]`: copies the core in, applies the patch, updates `UPSTREAM`. If the patch no
    longer fits, nothing is changed: make the same few changes by hand on the new files, then `core.sh patch $NS`.
    It also lists files the core now needs, and buffers that would stay in memory. The ones in `mtmqtt.cpp` and
-   `mtphone.cpp` are known: that code is not linked in.
+   `mtphone.cpp` are known: that code is not linked in. For each new `MT_WORK`, raise `WORK` in `core/scratch.cpp` by its
+   size: if the block is too small, the device restarts the first time that code runs.
 4. Re-check the hooks (below).
 5. Take over changed tests by hand: here they have other paths, no Bluetooth part, and `scratch.cpp` in their file lists.
 6. `tools/meshtastic/run_all.sh mutate`: every test must pass. `module_test` runs the adapter against the new core.

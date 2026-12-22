@@ -244,8 +244,9 @@ int main(int, char** argv) {
   // 7. a card that takes nothing more: the old files stay whole
   const std::string n0 = slurp("/meshtastic/nodes.txt"), c0 = slurp("/meshtastic/chat.txt"), k0 = slurp("/meshtastic/keys.txt");
   CHECK(count(k0, "9abc0001 ") == 1);
+  const long rooms[] = {0, 40, 700};
   for (int i = 0; i < 6; i++) {
-    const long room = (long[]){0, 40, 700}[i % 3];
+    const long room = rooms[i % 3];
     cardLies = i > 2;
     CHECK(openIt()); mtmSendText(&P, "to a full card", MT_BROADCAST, simMs, 0, 0); cardRoom = room; run(15000); closeIt(); cardRoom = -1;
     CHECK(slurp("/meshtastic/nodes.txt") == n0 && slurp("/meshtastic/chat.txt") == c0 && slurp("/meshtastic/keys.txt") == k0 && slurp(kp) == key1, "room %ld, %s", room, cardLies ? "lying" : "honest");

@@ -38,8 +38,10 @@ NightSignal's own, on the same card, so the card works in both.
 ## Left out
 
 Bluetooth phone link, MQTT, LoRa party, Mesh, push-to-talk, the GPS app; and the pages for setup, channels, telemetry,
-waypoints, quick messages and help. Time and position come from Evil's GPS reader. Position is sent only if `POS:1` is in
-`conf.txt`.
+waypoints, quick messages and help. Time and position come from Evil's GPS reader; **without a GPS fix the module has no
+clock** (it does not take the time from the mesh). Position is sent only if `POS:1` is in `conf.txt`.
+
+On closing, the radio chip is left in standby, as Evil's other LoRa modules leave it. NightSignal puts it to sleep.
 
 ## Size
 
@@ -50,7 +52,8 @@ waypoints, quick messages and help. Time and position come from Evil's GPS reade
 
 Memory while open is **counted from the structures, not measured**: about 40 KB, of which 28 KB in one block. Reading older
 messages takes 5.5 KB more. The declared budget is 56 KB. Own stack use is at most 3.3 KB of the 8 KB, before the SD
-driver's share. The status page and the serial log show the real figures.
+driver's share. Evil adds its screen buffer (about 10 to 31 KB) when there is room, and draws directly when there is not. The
+status page and the serial log show the real figures.
 
 **Limits: 40 nodes and 16 texts in memory** (NightSignal: 64 and 32). Older texts are read from the card, and nodes there is
 no room for stay in `nodes.txt`. If memory is short, lower `MT_NODES` and `MT_CHAT` in `core/mtmesh.h`, then run
@@ -70,7 +73,8 @@ no room for stay in `nodes.txt`. If memory is short, lower `MT_NODES` and `MT_CH
 | `module_test` | new: this module's keys, screens and files, with a second node in place of the radio |
 
 Not brought over: the parts of `crosscheck` for apps left out here, the Bluetooth part of `phone_check`, the `dm_model`
-comparison with versions 1.45.1 and 1.45.2 (needs NightSignal's history), and NightSignal's unit tests, simulator and fuzzer.
+comparison with versions 1.45.1 and 1.45.2 (needs NightSignal's history), and NightSignal's unit tests, simulator and fuzzer,
+and its check that NightGlass reads the card (`nightglass_reads`), which was not run on cards written here.
 
 ## Flashing
 
@@ -86,7 +90,8 @@ The files are in `out_nightsignal/` (not in git). Hold G0 while plugging in if t
 
 **M5Launcher:** copy `NightSignal-1.2-app.bin` to the card and install it from there. By its source (main, 22 December 2026)
 the launcher makes a slot of the size needed, and about 6.5 MB is free on 8 MB if no other app is installed. Not tried, and
-older launcher versions may refuse it.
+older launcher versions may refuse it. Evil's `generic-cardputer` build is no help here: it has the same 4 MB slot and no
+keyboard, so this module would not be listed.
 
 ## First test
 
@@ -95,4 +100,5 @@ older launcher versions may refuse it.
 2. Radio should say "on", with the same region, preset and frequency as the other node.
 3. A text each way on channel 0 with a NightSignal Cardputer, then a private one each way: it should end with `+`.
 4. The same with a stock Meshtastic node, if there is one.
-5. Leave the module: no `[LEAK] NightSignal` line in the serial log. Open it again: the messages are still there.
+5. Leave the module and open it again: the messages are still there. If the serial log says `[LEAK] NightSignal left N bytes`,
+   note N, and whether it comes again the second time.
