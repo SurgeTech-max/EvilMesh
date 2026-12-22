@@ -174,7 +174,7 @@ class BeaconScanModule : public Module {
  public:
   const char* name() const override { return "Beacon Scan"; }
   uint32_t    caps() const override { return CAP_BLE; }
-  uint16_t    heapBudgetK() const override { return 72; }  // BLE scan + list (no sprite: direct draw)
+  uint16_t    heapBudgetK() const override { return 48; }  // BLE scan + list (was 72 with a full-screen buffer: that one is only taken when there is room)
 
   bool enter(Context& ctx) override {
     // V1 used an 8bpp M5Canvas (~32K) for a flicker-free list. Allocate it BEFORE BLE: NimBLE

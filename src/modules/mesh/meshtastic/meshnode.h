@@ -1,5 +1,5 @@
 #pragma once
-// The Meshtastic node behind the module's screens: owns NightSignal's core (core/mtmesh.h) while the module is open and
+// The Meshtastic node behind the service and the screens: owns NightSignal's core (core/mtmesh.h) while it runs and
 // joins it to Evil: the settings, keys and files on the card (NightSignal's own files and formats, so the same card works
 // in both), the radio's loop, the GPS for the clock and the position.
 #include <stdint.h>
@@ -11,7 +11,9 @@ namespace meshnode {
 
 bool start(const char** why);                       // false: nothing is left allocated; *why for the screen
 void stop();                                        // everything saved, everything given back
-void poll();                                        // once a loop
+void poll(bool waitForAck);                         // once a loop; waitForAck: up to 0.25 s for an acknowledgement about to go
+bool haveKey();                                     // a key for private messages exists, here or on the card (may be asked before start)
+void gpsHold(bool on);                              // the GPS's serial port given back, and taken again
 MtMesh* mesh();
 
 const MtRadioPlan& plan();

@@ -61,6 +61,8 @@ struct Node {
   // what is saved
   uint32_t keysSaved = 0, keysSaveMs = 0, storeSaved = 0, storeSaveMs = 0, cardQuietMs = 0, oldMs = 0;
   int keyLines = 0;
+  bool chatDue = false;                             // a text came or went: chat.txt within seconds, not minutes
+  uint32_t chatMs = 0;
   // the radio's loop
   MlLbt lbt = {};
   uint32_t lastSendMs = 0, radioTryMs = 0;
@@ -73,6 +75,7 @@ struct Node {
   char way[28];
   // clock and place
   gpsx::GpsCore gps;
+  bool gpsHeld = false;                             // another tool has its serial port
   uint32_t clockUnix = 0, clockMs = 0, fixMs = 0, readingsMs = 0;
   // for the screen
   News news = {};
@@ -399,7 +402,23 @@ static bool unhex32(const char* s, uint8_t out[32]) {
   }
   return true;
 }
-static void keyPath(char* path, size_t cap) { snprintf(path, cap, "/meshtastic/key_%08lx.txt", (unsigned long)N->myNum); }
+static uint32_t ownNum() {
+  const uint64_t e = ESP.getEfuseMac();
+  uint8_t mac[6];
+  for (int i = 0; i < 6; i++) mac[i] = (uint8_t)(e >> (8 * i));
+  return mtNodeNum(mac);
+}
+static void keyPath(char* path, size_t cap) { snprintf(path, cap, "/meshtastic/key_%08lx.txt", (unsigned long)ownNum()); }
+bool haveKey() {
+  char path[40];
+  keyPath(path, sizeof(path));
+  if (storage().exists(path)) return true;
+  Preferences nv;
+  if (!nv.begin("ngmt", true)) return false;
+  const bool have = nv.getBytesLength("priv") == 32;
+  nv.end();
+  return have;
+}
 static bool readKeyFile(uint8_t priv[32], bool* unreadable) {
   char path[40], line[96] = "";
   keyPath(path, sizeof(path));
@@ -545,6 +564,7 @@ static void saveAllKeys() {                         // the whole file: only when
   }
   fs::File old = storage().exists(KEYS_PATH) ? storage().open(KEYS_PATH, FILE_READ, false) : fs::File();
   bool more = old;
+  if (!old && storage().exists(KEYS_PATH)) ok = false;   // (there, but it did not open: nothing is replaced then)
   while (ok && more && n < KEYS_MAX) {              // then those of nodes no longer in the list, as they were
     uint32_t num;
     uint8_t ch, key[32];
@@ -715,6 +735,7 @@ static bool saveNodes() {
   // NightSignal lists 64 nodes and this module 40: those there is no room for here stay in the file as they are.
   fs::File old = storage().exists(NODES_PATH) ? storage().open(NODES_PATH, FILE_READ, false) : fs::File();
   bool more = old;
+  if (!old && storage().exists(NODES_PATH)) ok = false;   // (there, but it did not open: nothing is replaced then)
   uint32_t carried = 0;                             // the node whose lines are being carried over (0: none)
   for (int total = n; ok && more;) {
     readLine(old, N->line, sizeof(N->line), &more);
@@ -767,6 +788,8 @@ static void onFrame(int n, int rssi, float snr) {
   if (r != MTR_TEXT || M->nChat == 0) return;
   MtChat* c = &M->chat[M->nChat - 1];
   c->unread = true;                                 // until its conversation is drawn
+  N->chatDue = true;
+  N->chatMs = now;
   const MtNodeRec* from = mtmNode(M, c->from);
   if ((c->to == MT_BROADCAST && c->ch < MT_CHANNELS && M->chans.ch[c->ch].muted) || (from && (from->flags & MT_NF_MUTED))) return;
   N->news = {c->to != MT_BROADCAST, c->bell, c->ch, c->from};
@@ -781,7 +804,7 @@ bool takeNews(News* out) {                          // after the acknowledgement
 }
 
 // NightSignal's loop for the radio (src/meshapp.cpp, poll), without its own Mesh.
-static void radioLoop() {
+static void radioLoop(bool waitForAck) {
   if (!meshradio::up()) {                           // tried again every 30 s
     if (millis() - N->radioTryMs >= 30000) startRadio();
     if (!meshradio::up()) return;
@@ -796,7 +819,7 @@ static void radioLoop() {
     onFrame(n, rssi, snr);
   }
   // An acknowledgement goes within a few slots: waited for here, so that nothing else (card, screen) comes between.
-  if (!meshradio::busy()) {
+  if (waitForAck && !meshradio::busy()) {           // (not while another tool is on the screen: it would stand still)
     const int w = mtmAckWaitMs(M, millis());
     if (w > 0 && w <= 250) delay((uint32_t)w);
   }
@@ -824,6 +847,7 @@ bool sendText(const char* text, uint32_t to, uint8_t ch, uint32_t replyId, bool 
   makeRoom();
   const bool ok = replyId ? mtmSendReply(M, text, to, replyId, emoji, millis(), unixNow(), ch) : mtmSendText(M, text, to, millis(), unixNow(), ch);
   if (!ok) *why = "wait: four messages still going out";
+  else { N->chatDue = true; N->chatMs = millis(); }
   return ok;
 }
 
@@ -859,10 +883,7 @@ bool start(const char** why) {
     N = nullptr;
     return false;
   }
-  const uint64_t e = ESP.getEfuseMac();
-  uint8_t mac[6];
-  for (int i = 0; i < 6; i++) mac[i] = (uint8_t)(e >> (8 * i));
-  N->myNum = mtNodeNum(mac);
+  N->myNum = ownNum();
   mtShortName(N->myNum, N->shortName);
   snprintf(N->longName, sizeof(N->longName), "NightGlass %s", N->shortName);   // (NightSignal's default: the same node, the same name)
   mtsAppDefaults(&N->app);
@@ -920,9 +941,16 @@ void stop() {
   mtWorkEnd();
 }
 
-void poll() {
+// The serial port of the GPS is one that other tools open too (wardriving, UART shell, GPS diagnostics). The clock runs on.
+void gpsHold(bool on) {
+  if (!N || N->gpsHeld == on) return;
+  N->gpsHeld = on;
+  if (on) N->gps.end(); else N->gps.begin();
+}
+
+void poll(bool waitForAck) {
   pollGps();
-  radioLoop();
+  radioLoop(waitForAck);
   const uint32_t now = millis();
   if (N->loopLastMs && now - N->loopLastMs > N->loopGapMax) N->loopGapMax = now - N->loopLastMs;
   N->loopLastMs = now;
@@ -936,6 +964,8 @@ void poll() {
   const bool cardOk = quiet || !meshradio::up() || (noAck && now - N->cardQuietMs >= 600000);
   if (cardOk && M->keysLearned != N->keysSaved && now - N->keysSaveMs >= 15000) { N->keysSaveMs = now; savePeerKeys(); }
   if (cardOk && M->storeGen != N->storeSaved && now - N->storeSaveMs >= STORE_EVERY_MS) saveStore();
+  // The device may be switched off at any time: a text is on the card a few seconds after it came or went.
+  if (cardOk && N->chatDue && now - N->chatMs >= 2000) { N->chatDue = false; saveChat(); }
   // Many texts in those 5 minutes: the older ones to the card before they are pushed out, and both files together.
   if (cardOk && M->nChat >= MT_CHAT - 4 && now - N->oldMs >= 2000) {
     int due = 0;
@@ -959,7 +989,7 @@ void poll() {
   if (N->sharePos && now - N->fixMs >= 5000) {
     N->fixMs = now;
     TinyGPSPlus& g = N->gps.raw();
-    const bool fix = g.location.isValid() && g.location.age() < 10000;
+    const bool fix = g.location.isValid() && g.location.age() < (N->gpsHeld ? 600000u : 10000u);   // (held: the last place, for 10 minutes)
     if (N->app.fixedPos) mtmSetFix(M, true, N->app.latI / 1e7, N->app.lonI / 1e7, (int)N->app.alt);
     else mtmSetFix(M, fix, fix ? g.location.lat() : 0, fix ? g.location.lng() : 0, fix ? (int)g.altitude.meters() : 0);
   }

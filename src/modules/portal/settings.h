@@ -134,6 +134,7 @@ class SettingsModule : public Module {
     {"Sound",                     TOGGLE,     "soundOn",           0,   0, 1,   1,  nullptr},
     {"LED",                       TOGGLE,     "ledOn",             0,   0, 1,   1,  nullptr},
     {"Categorized menu",          TOGGLE,     "menu_categorized",  1,   0, 1,   1,  nullptr},
+    {"NightSignal background",    TOGGLE,     "mesh_service",      1,   0, 1,   1,  nullptr},
     {"Set GPS Baudrate",          ACTION,     nullptr,             0,   0, 0,   0,  "baud"},
     {"GPS Diagnostics",           ACTION,     nullptr,             0,   0, 0,   0,  "gpsdiag"},
     {"Set GPS Port",              ACTION,     nullptr,             0,   0, 0,   0,  "gpsport"},  // pick a device Port A / ADV pair

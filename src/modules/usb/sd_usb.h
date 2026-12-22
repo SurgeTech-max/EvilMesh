@@ -24,6 +24,7 @@
 #include "../../core/board.h"
 #include "../../core/storage.h"
 #include "../../core/theme.h"   // menuTextUnFocusedColor for the "SD mounted on USB" exit screen (V1)
+#include "../mesh/meshtastic/meshservice.h"
 #include "../../core/layout.h"  // responsive lay::px / lay::body / lay::title
 
 namespace evil {
@@ -68,6 +69,7 @@ class SdUsbModule : public Module {
   bool enter(Context& ctx) override {
     Display& d = ctx.display;
     const Pins& p = board().pins;
+    meshservice::blockUntilRestart("SD on USB has the card: restart first");   // the card and the radio's bus are gone until then
     SD.end();
     delay(100);
     sdusb::s_spi.begin(p.sd_sck, p.sd_miso, p.sd_mosi, p.sd_cs);

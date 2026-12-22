@@ -20,6 +20,9 @@
 #include "esp_random.h"
 #include "meshnode.h"
 #include "meshradio.h"
+#include "meshservice.h"
+#include "WiFi.h"
+#include "esp_system.h"
 #include "meshtastic.h"
 
 uint32_t simMs = 5000;
@@ -28,6 +31,11 @@ SerialShim Serial;
 EspShim ESP;
 long cardRoom = -1;
 bool cardLies = false;
+int wifiMode = 0, taskNow = 1;
+size_t stackSpare = 6000;
+esp_reset_reason_t resetReason = ESP_RST_POWERON;
+static int serviceOn = 0;                           // the switch in Settings (key mesh_service)
+static std::string wontOpen;                        // a file that is there but does not open for reading
 static uint32_t rnd = 12345;
 uint32_t esp_random() { rnd ^= rnd << 13; rnd ^= rnd >> 17; rnd ^= rnd << 5; return rnd; }
 
@@ -52,8 +60,8 @@ void Storage::ensureMounted() { sd_ = true; }
 bool Storage::exists(const char* p) { return there(p); }
 bool Storage::remove(const char* p) { return unlink(at(p).c_str()) == 0; }
 bool Storage::rename(const char* a, const char* b) { return !there(b) && ::rename(at(a).c_str(), at(b).c_str()) == 0; }   // (as FAT: not over a file)
-fs::File Storage::open(const char* p, const char* mode, bool) { return fs::File(fopen(at(p).c_str(), !strcmp(mode, "r") ? "rb" : !strcmp(mode, "a") ? "ab" : "wb")); }
-int Storage::cfgInt(const char*, int def) { return def; }
+fs::File Storage::open(const char* p, const char* mode, bool) { if (wontOpen == p && !strcmp(mode, "r")) return fs::File(); return fs::File(fopen(at(p).c_str(), !strcmp(mode, "r") ? "rb" : !strcmp(mode, "a") ? "ab" : "wb")); }
+int Storage::cfgInt(const char* k, int def) { return !strcmp(k, "mesh_service") ? serviceOn : def; }
 int boardBattery() { return 80; }
 int boardGpsDefaultMode() { return 1; }
 static int beeps = 0;
@@ -93,7 +101,7 @@ struct Keys : Input {
   bool textMode() const override { return tm; }
 } kb;
 static Board brd;
-Board& board() { brd.input = &kb; brd.display = &scr; return brd; }
+Board& board() { brd.caps = CAP_LORA | CAP_SD | CAP_KEYBOARD; brd.input = &kb; brd.display = &scr; return brd; }
 
 // ---- the air: what each side sent, and when it arrives at the other
 struct Frame { std::vector<uint8_t> b; uint32_t at; };
@@ -134,6 +142,7 @@ static uint32_t peerFree = 0;
 static const uint32_t PEER = 0x9abc0001;
 static void peerPoll() {
   uint8_t b[256];
+  while (!isUp && !toUs.empty() && (int32_t)(toUs.front().at - simMs) <= 0) toUs.pop_front();   // nobody listens: gone
   while (!toPeer.empty() && (int32_t)(toPeer.front().at - simMs) <= 0) { const Frame f = toPeer.front(); toPeer.pop_front(); mtmOnFrame(&P, f.b.data(), (int)f.b.size(), -60, 8, simMs, 0); }
   if ((int32_t)(peerFree - simMs) > 0) return;
   const int n = mtmNextTx(&P, simMs, 0, b, sizeof(b));
@@ -143,7 +152,7 @@ static void peerPoll() {
 
 static MeshtasticModule* mod = nullptr;
 static bool openIt() { mod = new MeshtasticModule(); Context c{scr, Nav::NONE, 0, 0}; const bool ok = mod->enter(c); if (!ok) { delete mod; mod = nullptr; } return ok; }
-static Tick step(Nav n = Nav::NONE, char k = 0) { Context c{scr, n, 0, k}; const Tick t = mod->loop(c); peerPoll(); simMs += 10; return t; }
+static Tick step(Nav n = Nav::NONE, char k = 0) { Context c{scr, n, 0, k}; meshservice::pump(); const Tick t = mod->loop(c); peerPoll(); simMs += 10; return t; }
 static void run(uint32_t ms) { const uint32_t t0 = simMs; while (simMs - t0 < ms) step(); }
 static void closeIt() { Context c{scr, Nav::NONE, 0, 0}; mod->exit(c); delete mod; mod = nullptr; CHECK(!kb.tm); }
 static void type(const char* s) { for (; *s; s++) step(Nav::NONE, *s); }
@@ -154,6 +163,16 @@ static std::vector<std::string> texts(const char* path) {
   return v;
 }
 static const MtChat* peerHas(const char* t) { for (int i = 0; i < P.nChat; i++) if (!strcmp(P.chat[i].text, t)) return &P.chat[i]; return nullptr; }
+
+// Frames of Evil without the module: the menu, or a tool whose own loop only asks the keyboard.
+static bool stoodStill = true;
+static void background(uint32_t ms, bool tool = false) {
+  const uint32_t t0 = simMs;
+  while (simMs - t0 < ms) { const uint32_t a = simMs; if (tool) meshservice::pumpFromInput(); else meshservice::pump(); if (simMs != a) stoodStill = false; peerPoll(); simMs += 10; }
+}
+static int stateOf(const char* t) { const MtChat* c = peerHas(t); return c ? c->state : -1; }
+static bool onCard(const char* t) { for (auto& x : texts("/meshtastic/chat.txt")) if (x == t) return true; return false; }
+static std::string bar(bool* alert, bool* good) { char b[8] = ""; return meshservice::taskbar(b, sizeof(b), alert, good) ? b : ""; }
 
 int main(int, char** argv) {
   root = argv[1];
@@ -170,7 +189,7 @@ int main(int, char** argv) {
   CHECK(keyFile.size() == 16 && nvsKey.size() == 32);
   const std::string key1 = slurp(kp), nvs1 = nvsKey;
   CHECK(key1.size() == 70 && key1.compare(0, 5, "PRIV:") == 0);
-  step(Nav::NONE, 'i'); CHECK(scr.has("NIGHTSIGNAL 1.2") && scr.has("on, 0 keys") && scr.has("US LongFast 906.875"));
+  step(Nav::NONE, 'i'); CHECK(scr.has("NIGHTSIGNAL 1.3") && scr.has("on, 0 keys") && scr.has("US LongFast 906.875"));
   step(Nav::BACK);
   closeIt();
   nvsKey.clear();                                   // 2. a full flash wiped the Cardputer's own copy
@@ -257,9 +276,60 @@ int main(int, char** argv) {
   CHECK(openIt()); CHECK(meshnode::mesh()->nChat == MT_CHAT); closeIt();
   // 9. no cap: it opens, says so, and nothing is sent; leaving gives everything back (Linux: the sanitizer tells of a leak)
   capThere = false; CHECK(openIt()); step(); CHECK(scr.has("LoRa cap not found")); step(Nav::SELECT); step(Nav::SELECT); type("x"); step(Nav::SELECT); CHECK(scr.has("the radio is not on")); step(Nav::BACK); closeIt();
+  // ---- the background service: from here on no screen is open unless it says so
+  capThere = true; serviceOn = 1;
+  bool alert, good;
+  // 10. no key anywhere: not started, and no key is made; a crash at start is not repeated; the switch
+  { const std::string nv = nvsKey; nvsKey.clear(); unlink(at(kp).c_str());
+    meshservice::begin(); background(12000); CHECK(!meshservice::running() && nvsKey.empty() && !there(kp)); CHECK(bar(&alert, &good) == "M:-" && alert);
+    nvsKey = nv; spill(kp, key1); }
+  serviceOn = 0; meshservice::begin(); background(12000); CHECK(!meshservice::running()); CHECK(bar(&alert, &good).empty()); serviceOn = 1;
+  // 11. power on: it listens, acknowledges, stores and tells, with nothing opened
+  meshservice::begin(); CHECK(meshservice::running() && HardwareSerial::open == 1); background(60000);
+  CHECK(meshservice::unread() == 0 && bar(&alert, &good) == "M:0" && !alert && !good);
+  int b0 = beeps;
+  mtmSendText(&P, "nobody looks", us, simMs, 0, 0); background(12000);
+  CHECK(stateOf("nobody looks") == MTC_DELIVERED && peerHas("nobody looks")->pki); CHECK(onCard("nobody looks")); CHECK(beeps == b0 + 1);
+  CHECK(meshservice::unread() == 1 && bar(&alert, &good) == "M:1" && good);
+  CHECK(meshservice::banner() && strstr(meshservice::banner(), "new from Peer node"), "%s", meshservice::banner() ? meshservice::banner() : "none"); background(6000); CHECK(!meshservice::banner());
+  // 12. another tool: its GPS port is free, and one that never leaves its own loop still lets the node work
+  CHECK(!meshservice::toolStarts("Other", 0, 40) && HardwareSerial::open == 0);
+  mtmSendText(&P, "in a tool", us, simMs, 0, 0); background(12000, true); CHECK(stateOf("in a tool") == MTC_DELIVERED && onCard("in a tool") && beeps == b0 + 2);
+  CHECK(stoodStill, "the node kept the tool waiting");
+  const unsigned long heard = meshnode::mesh()->heardFrames;
+  mtmSendText(&P, "not now", us, simMs, 0, 0);
+  stackSpare = 4000; background(6000, true); stackSpare = 6000; taskNow = 2; background(6000, true); taskNow = 1;   // little stack; another task
+  CHECK(meshnode::mesh()->heardFrames == heard);
+  meshservice::toolEnds(); CHECK(HardwareSerial::open == 1); background(60000); CHECK(stateOf("not now") == MTC_DELIVERED);
+  // 13. a tool that needs the memory: the node goes, everything saved, and is back at the menu; the sender's tries bridge it
+  const int un = meshservice::unread(); CHECK(un == 3);
+  ESP.freeNow = 60000; CHECK(!meshservice::toolStarts("Fits", CAP_WIFI, 55)); meshservice::toolEnds();
+  CHECK(meshservice::toolStarts("Big", 0, 60) && !meshservice::running() && HardwareSerial::open == 0);
+  mtmSendText(&P, "while away", us, simMs, 0, 0); background(20000); CHECK(!meshservice::running() && stateOf("while away") != MTC_DELIVERED);
+  meshservice::toolEnds(); background(12000); CHECK(!meshservice::running(), "started with too little memory");
+  ESP.freeNow = 100000; background(6000); CHECK(meshservice::running()); background(240000); CHECK(stateOf("while away") == MTC_DELIVERED && onCard("while away"));
+  CHECK(meshservice::unread() == un + 1, "unread marks lost: %d", meshservice::unread());
+  ESP.freeNow = 45000; CHECK(meshservice::toolStarts("WiFi tool", CAP_WIFI, 16)); meshservice::toolEnds(); ESP.freeNow = 100000; background(6000);
+  ESP.freeNow = 45000; wifiMode = 1; CHECK(!meshservice::toolStarts("WiFi tool", CAP_WIFI, 16)); meshservice::toolEnds(); wifiMode = 0;
+  ESP.freeNow = 15000; background(2000); CHECK(!meshservice::running() && meshservice::banner() && strstr(meshservice::banner(), "paused")); ESP.freeNow = 57000; background(12000); CHECK(!meshservice::running()); ESP.freeNow = 100000; background(6000); CHECK(meshservice::running());
+  // 14. the screens are a view: the same node, the texts already there, and it goes on when they close
+  { const MtMesh* m = meshnode::mesh(); CHECK(!meshservice::toolStarts("NightSignal", 0, 8) && HardwareSerial::open == 1); CHECK(openIt() && meshnode::mesh() == m); run(100);
+    CHECK(scr.has(" new")); step(Nav::DOWN); step(Nav::SELECT); step(); CHECK(scr.has("while away") && meshservice::unread() == 0);
+    closeIt(); meshservice::toolEnds(); CHECK(meshservice::running() && meshnode::mesh() == m); }
+  const std::string logBefore = serialLog;
+  // 15. a list on the card that does not open is not replaced by a shorter one
+  { const std::string l = slurp("/meshtastic/nodes.txt"); CHECK(count(l, "\n") > MT_NODES + 20); wontOpen = "/meshtastic/nodes.txt"; serialLog.clear();
+    mtmSendText(&P, "makes a save due", MT_BROADCAST, simMs, 0, 0); background(400000);
+    CHECK(serialLog.find("NOT all written") != std::string::npos && slurp("/meshtastic/nodes.txt") == l); wontOpen.clear(); }
+  // 16. switched off and on in Settings; a crash just after a start, but not one long after it, keeps it off; SD on USB
+  serviceOn = 0; background(1100); CHECK(!meshservice::running());
+  serviceOn = 1; meshservice::begin(); background(25000); serviceOn = 0; background(1100); serviceOn = 1; resetReason = ESP_RST_PANIC;
+  meshservice::begin(); CHECK(meshservice::running(), "a crash long after the start");
+  serviceOn = 0; background(1100); serviceOn = 1; meshservice::begin(); background(8000); CHECK(!meshservice::running(), "a crash at start, and started again"); CHECK(!openIt() && scr.has("crashed at start"));
+  meshservice::blockUntilRestart("SD on USB"); background(20000); CHECK(!meshservice::running()); CHECK(!openIt() && scr.has("SD on USB"));
   // nothing private in the serial log
   char hex[65]; for (int i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", (uint8_t)nvs1[(size_t)i]);
-  CHECK(serialLog.find(hex) == std::string::npos && serialLog.find("secret") == std::string::npos);
+  serialLog += logBefore; CHECK(serialLog.find(hex) == std::string::npos && serialLog.find("secret") == std::string::npos);
   wipe();
   printf("module test: %d checks, %d failed\n", checks, bad);
   return bad != 0;

@@ -10,6 +10,7 @@
 #include "core/olderlog.h"
 #include "meshnode.h"
 #include "meshradio.h"
+#include "meshservice.h"
 
 namespace evil {
 
@@ -143,7 +144,7 @@ struct MeshtasticModule::Screens {
     if (top > 0) g.fillTriangle(235, 18, 239, 18, 237, 15, DIM);
     if (top + rows < n) g.fillTriangle(235, 121, 239, 121, 237, 124, DIM);
     if (n < rows) put(6, y0 + n * rh + 4, DIM, "n = write to one person");
-    footer("Enter=open  n=new  i=info  ESC=leave");
+    footer("Enter=open  n=new  i=info  ESC=menu");
   }
 
   // ---- one conversation
@@ -519,16 +520,17 @@ struct MeshtasticModule::Screens {
   }
 };
 
-// Counted from the structures (see docs/NIGHTSIGNAL_MODULE.md), not yet measured on a device.
-uint16_t MeshtasticModule::heapBudgetK() const { return 56; }
+// The screens alone: the node runs already, or openScreen() looks at the memory itself.
+uint16_t MeshtasticModule::heapBudgetK() const { return 8; }
 
 bool MeshtasticModule::enter(Context& ctx) {
   Serial.printf("[NightSignal] version " NS_VERSION " opening: heap %u free, %u largest block\n", (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
   const char* why = "not enough memory";
-  if (meshnode::start(&why)) {
+  if (meshservice::openScreen(&why)) {
     s_ = new (std::nothrow) Screens(meshnode::mesh(), ctx.display);
-    if (s_) { meshnode::printStatus("open"); return true; }
-    meshnode::stop();
+    if (s_) return true;
+    why = "not enough memory";
+    meshservice::closeScreen();
   }
   Serial.printf("[NightSignal] not opened: %s\n", why);
   ctx.display.clear(BG);
@@ -542,8 +544,7 @@ bool MeshtasticModule::enter(Context& ctx) {
 }
 
 Tick MeshtasticModule::loop(Context& ctx) {
-  Screens& s = *s_;
-  meshnode::poll();
+  Screens& s = *s_;                                 // (the node has had its turn: the kernel pumps the service)
   s.news();
   const Nav nav = ctx.nav;
   const char k = ctx.key;
@@ -569,7 +570,7 @@ void MeshtasticModule::exit(Context&) {
   board().input->setTextMode(false);
   delete s_;
   s_ = nullptr;
-  meshnode::stop();
+  meshservice::closeScreen();
   Serial.printf("[NightSignal] closed: heap %u free\n", (unsigned)ESP.getFreeHeap());
 }
 

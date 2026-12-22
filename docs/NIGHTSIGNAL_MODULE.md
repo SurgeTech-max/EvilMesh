@@ -1,6 +1,6 @@
 # NightSignal, as an Evil module
 
-NightSignal 1.2 for the Cap LoRa-1262 on the Cardputer-Adv: menu **Mesh / Comms → NightSignal**. It speaks Meshtastic on the air,
+NightSignal 1.3 for the Cap LoRa-1262 on the Cardputer-Adv: menu **Mesh / Comms → NightSignal**. It speaks Meshtastic on the air,
 unchanged, with stock Meshtastic nodes and with NightSignal and NightGlass.
 
 **Nothing here has been tried on a device.** It builds, and the computer-side tests pass. The radio code (`meshradio.cpp`)
@@ -10,7 +10,7 @@ is covered by no test.
 
 - Texts on all channels, private (encrypted) messages, replies, thumbs up, delivery marks, node list, status page.
 - Relaying, signing, telemetry and position sending work as set in NightSignal. They cannot be changed here.
-- The node runs **only while the module is open**. Closed, nothing is received or acknowledged.
+- It receives, acknowledges, stores and announces messages **all the time**, in the menu and inside other tools (next section).
 
 | Key | Does |
 |---|---|
@@ -24,6 +24,48 @@ is covered by no test.
 | ESC | back; on the first page, leave |
 
 Marks before your own texts: `>` sending, `-` sent, `~` relayed, `+` delivered, `!` failed.
+
+## Always on
+
+- **It starts at power-on** if the Cardputer or the card has a key for private messages. The first time, open NightSignal once: it
+  makes the key and stays on afterwards. The menu entry only shows the screens over the running service.
+- **On/off:** Settings → *Disable / Enable NightSignal background* (key `mesh_service` in `/evil/config/config.txt`), kept across
+  restarts. Off, it runs only while its screens are open.
+- **A message** beeps in any tool. The menu's top line shows who sent it for 5 seconds, then `M:3` = 3 unread. A red `M:-` means
+  it is **not listening**. A text is on the card about 2 seconds after it came.
+
+It does not listen, and says so with `M:-`, in these cases:
+
+| When | What happens |
+|---|---|
+| A tool needs its memory | "NightSignal paused" appears before the tool opens; it starts again at the menu |
+| Less than 16 KB is free while something else runs | paused; it starts again at the menu once 64 KB is free |
+| The captive portal is on | both have their own slot and may run together, but by the count below only about 16 KB is left, so expect a pause until the portal is stopped |
+| SD on USB was opened | off until a restart: that tool takes the card and the radio's bus for good |
+| It crashed within 20 s of starting | off until the next restart, so that it cannot crash at every power-on |
+
+Other limits:
+
+- **A tool that blocks** (a WiFi scan, a connection being made, a long calculation) stops reception until it returns. The radio chip
+  keeps only the last packet. Senders of direct messages retry for about seven minutes; messages on a channel are not repeated.
+- **No light sleep while it runs:** *Power: Sleep after* still turns the screen off, but the processor stays awake.
+- **The GPS** belongs to the other tool while one is open. The clock runs on; the last position counts for 10 minutes.
+- The ESP32C5 tool no longer looks for a C5 on G5/G6 while NightSignal runs: those pins are the LoRa cap's.
+
+## Removed from Evil
+
+| Tool | Why |
+|---|---|
+| Cap NFC, Chameleon | NFC tools |
+| IR Remote, TagTinker ESL (with its web page `/tt`) | IR tools |
+| Cap Sub-GHz, nRF24 Scanner | need another cap; contained the AGPL file |
+| Cap LoRaWAN, PoisonMesh, PoisonCore | use the same radio |
+
+Also gone: their serial commands, help and icons; `nfc`, `ir` and `esl` in `SD-Card-File`; `utilities/mfkey`; `tools/validate-hat.py`;
+and the prebuilt upstream images in `binaries/`, which contained the AGPL code. **Totem Compass stays**, without its optional
+relay over the LoRa radio. `lora/poison_radio.h` stays: it is the radio driver NightSignal uses.
+
+Menu positions after number 86 moved up. Check *Set Auto Function* in Settings if you use a tool from there.
 
 ## Files
 
@@ -41,19 +83,39 @@ Bluetooth phone link, MQTT, LoRa party, Mesh, push-to-talk, the GPS app; and the
 waypoints, quick messages and help. Time and position come from Evil's GPS reader; **without a GPS fix the module has no
 clock** (it does not take the time from the mesh). Position is sent only if `POS:1` is in `conf.txt`.
 
-On closing, the radio chip is left in standby, as Evil's other LoRa modules leave it. NightSignal puts it to sleep.
+When the service stops, the radio chip is left in standby. The standalone NightSignal puts it to sleep.
 
-## Size
+## Size and memory
 
-| | Evil alone | With the module | |
-|---|---|---|---|
-| App image | 3,979,888 | 4,078,272 | +98,384 bytes; 116,032 left in the 4 MB slot |
-| Static RAM | 137,596 | 138,580 | +984 bytes, kept while closed |
+**Measured** (from the builds):
 
-Memory while open is **counted from the structures, not measured**: about 40 KB, of which 28 KB in one block. Reading older
-messages takes 5.5 KB more. The declared budget is 56 KB. Own stack use is at most 3.3 KB of the 8 KB, before the SD
-driver's share. Evil adds its screen buffer (about 10 to 31 KB) when there is room, and draws directly when there is not. The
-status page and the serial log show the real figures.
+| | Evil alone | NightSignal 1.2 | Now | |
+|---|---|---|---|---|
+| App image | 3,979,888 | 4,078,272 | 3,550,672 | 643,632 left in the 4 MB slot |
+| Static RAM | 137,596 | 138,580 | 124,628 | 13,952 bytes less than in 1.2, which go to the heap |
+
+**Free memory at the menu: counted, not measured.** 90 and 59 KB are the figures in Evil's own source comments; the rest is added up
+from the builds and the structures.
+
+| | WiFi off | Joined to a network |
+|---|---|---|
+| Evil, and 1.2 with its module closed | about 90 KB | about 59 KB |
+| Tools removed | about 103 KB | about 72 KB |
+| **With the service running** | **about 63 KB** | **about 32 KB** |
+
+The service takes about 40 KB, 28 KB of it in one block: the node 28.1, its files, log and GPS 3.9, work space 6.5, the radio 0.9. It
+takes them at power-on, before WiFi splits the memory. Its stack use is at most 3.3 KB of the 8 KB, before the SD driver's share.
+
+**The other tools**, by the memory each declares it needs:
+
+- **WiFi off:** the largest are BitchatPoison (62 KB), SSH and SIP (60). They fit by 1 to 3 KB on paper, which is too close to promise.
+- **Joined to a network:** tools up to about 32 KB run beside it, which is most network tools. Those that declare 36 KB or more pause it.
+- A tool that does not fit pauses NightSignal and gets all the memory it had before. One that uses more than it declares has about
+  40 KB less than before until the 16 KB rule above steps in: watch for that in the first test.
+
+**The shared draw buffer was not changed.** Evil frees it before it opens a tool, and afterwards takes it only if 32 KB stay free,
+so shrinking it gives a tool nothing when it starts. Open Wifi Checker and Beacon Scan declared 72 KB because they still counted that
+buffer in full; they now declare 48 and draw directly when there is no room for it.
 
 **Limits: 40 nodes and 16 texts in memory** (NightSignal: 64 and 32). Older texts are read from the card, and nodes there is
 no room for stay in `nodes.txt`. If memory is short, lower `MT_NODES` and `MT_CHAT` in `core/mtmesh.h`, then run
@@ -70,7 +132,7 @@ no room for stay in `nodes.txt`. If memory is short, lower `MT_NODES` and `MT_CH
 | `relay_stress` | relaying rules in simulated meshes |
 | `dm_model` | delivery of direct messages |
 | `phone_check` | packets read with Meshtastic's own classes, over the phone protocol without Bluetooth |
-| `module_test` | new: this module's keys, screens and files, with a second node in place of the radio |
+| `module_test` | this module's keys, screens and files, with a second node in place of the radio; and the service with no screen open: receiving, acknowledging, storing, start at power-on, giving way to tools |
 
 Not brought over: the parts of `crosscheck` for apps left out here, the Bluetooth part of `phone_check`, the `dm_model`
 comparison with versions 1.45.1 and 1.45.2 (needs NightSignal's history), and NightSignal's unit tests, simulator and fuzzer,
@@ -82,23 +144,28 @@ The files are in `out_nightsignal/` (not in git). Hold G0 while plugging in if t
 
 **Everything, erasing the Cardputer's settings and its copy of the key:**
 
-    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/NightSignal-1.2-full-flash.bin
+    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/NightSignal-1.3-full-flash.bin
 
 **Keeping them** (the settings area at 0x9000 is not touched):
 
-    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/bootloader.bin 0x8000 out_nightsignal/partitions.bin 0xe000 out_nightsignal/boot_app0.bin 0x10000 out_nightsignal/NightSignal-1.2-app.bin
+    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/bootloader.bin 0x8000 out_nightsignal/partitions.bin 0xe000 out_nightsignal/boot_app0.bin 0x10000 out_nightsignal/NightSignal-1.3-app.bin
 
-**M5Launcher:** copy `NightSignal-1.2-app.bin` to the card and install it from there. By its source (main, 22 December 2026)
+**M5Launcher:** copy `NightSignal-1.3-app.bin` to the card and install it from there. By its source (main, 22 December 2026)
 the launcher makes a slot of the size needed, and about 6.5 MB is free on 8 MB if no other app is installed. Not tried, and
 older launcher versions may refuse it. Evil's `generic-cardputer` build is no help here: it has the same 4 MB slot and no
 keyboard, so this module would not be listed.
 
 ## First test
 
-1. Card in, LoRa cap **and antenna** on. Open NightSignal, press `i`: note the free and lowest memory. The serial log
-   (115200) has the same in the line `[NightSignal] open: heap ...`.
-2. Radio should say "on", with the same region, preset and frequency as the other node.
-3. A text each way on channel 0 with a NightSignal Cardputer, then a private one each way: it should end with `+`.
-4. The same with a stock Meshtastic node, if there is one.
-5. Leave the module and open it again: the messages are still there. If the serial log says `[LEAK] NightSignal left N bytes`,
-   note N, and whether it comes again the second time.
+1. Card in (with your key on it), LoRa cap **and antenna** on. Switch on and **open nothing**. The top line should show `M:0` within
+   a few seconds of the menu. A red `M:-`: open NightSignal, it says why.
+2. From a NightSignal or stock Meshtastic node, send this one a **direct message**. Expect a beep, the sender's name in the top line,
+   then `M:1`; and "delivered" on the sender.
+3. Open another tool that stays on its screen (File Manager, for example) and send a second one. Expect the beep and "delivered"
+   again **while that tool is open**.
+4. Back at the menu, open NightSignal: both are there. Press `i` and note **free and lowest memory**. Then switch off and on: both are
+   still there.
+5. With the serial log open (115200), open and leave a few tools, once with WiFi joined. Note any `[LEAK]` line and any
+   `[NightSignal] stopped:` line with the tool's name.
+6. Start the captive portal and see whether `M:` turns to `M:-`; stop it, and it should come back.
+

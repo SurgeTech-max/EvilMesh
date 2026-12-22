@@ -42,7 +42,7 @@ class OpenWifiModule : public Module {
  public:
   const char* name() const override { return "Open Wifi Checker"; }
   uint32_t    caps() const override { return CAP_WIFI; }
-  uint16_t    heapBudgetK() const override { return 72; }  // 64K canvas + arrays
+  uint16_t    heapBudgetK() const override { return 48; }  // WiFi + arrays (was 72 with a full-screen buffer: that one is only taken when there is room)
 
   bool enter(Context& ctx) override {
     radio().acquire(Radio::WIFI);

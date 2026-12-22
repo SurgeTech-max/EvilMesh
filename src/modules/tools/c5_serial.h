@@ -18,6 +18,7 @@
 #include <cctype>
 #include <esp_task_wdt.h>
 #include "../../core/module.h"
+#include "../mesh/meshtastic/meshservice.h"
 #include "../../core/board.h"
 #include "../../core/storage.h"   // storage().cfgInt for the c5_rx/c5_tx/c5_rst overrides
 #include "../../core/theme.h"
@@ -78,6 +79,7 @@ class C5SerialModule : public Module {
       static const struct { int rx, tx; } kProbe[] = { {6, 5}, {13, 15}, {15, 13} };
       for (auto& p : kProbe) {
         if (p.rx == rxPin_ && p.tx == txPin_) continue;   // already tried
+        if (p.tx == 5 && meshservice::running()) continue;   // G5/G6 are the LoRa cap's, and NightSignal is using it
         uiHeader(d, "Auto-detect C5");
         char pr[28]; snprintf(pr, sizeof(pr), "probing RX%d TX%d", p.rx, p.tx);
         footer(d, pr);

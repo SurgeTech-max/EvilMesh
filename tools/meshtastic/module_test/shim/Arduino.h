@@ -48,17 +48,25 @@ struct SerialShim {
 extern SerialShim Serial;
 struct HardwareSerial {
   explicit HardwareSerial(int) {}
-  void begin(uint32_t, int, int, int) {}
-  void end() {}
+  static inline int open = 0;                       // ports open now
+  void begin(uint32_t, int, int, int) { open++; }
+  void end() { open--; }
   int available() { return 0; }
   int read() { return -1; }
 };
 struct EspShim {
   uint64_t getEfuseMac() { return 0x0000785634127c24ull; }
-  uint32_t getFreeHeap() { return 100000; }
+  uint32_t freeNow = 100000;
+  uint32_t getFreeHeap() { return freeNow; }
   uint32_t getMinFreeHeap() { return 90000; }
   uint32_t getMaxAllocHeap() { return 60000; }
 };
 extern EspShim ESP;
 inline unsigned uxTaskGetStackHighWaterMark(void*) { return 4000; }
+#define RTC_NOINIT_ATTR
+using TaskHandle_t = void*;
+extern int taskNow;
+inline TaskHandle_t xTaskGetCurrentTaskHandle() { return &taskNow + taskNow; }
+extern size_t stackSpare;                           // below the caller
+inline void* pxTaskGetStackStart(void*) { return (uint8_t*)__builtin_frame_address(0) - stackSpare; }
 #include "FS.h"

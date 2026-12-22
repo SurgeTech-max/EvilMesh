@@ -1,4 +1,5 @@
 #include "storage.h"
+#include "../modules/mesh/meshtastic/meshservice.h"
 #include "theme.h"
 #include "ui.h"
 #include "layout.h"
@@ -122,6 +123,12 @@ void drawTaskbar(Display& d) {
     return;
   }
 
+  if (const char* news = meshservice::banner()) {        // a message came: in place of the fields, for a few seconds
+    d.setText(color::Yellow, tbBg, sc);
+    d.text(X(5), ty, news);
+    return;
+  }
+
   // V1 getConnectedPeopleCount(): number of stations associated to our softAP (colored
   // green when >0). Was hardcoded "Sta:0" in V2.
   int sta = (int)WiFi.softAPgetStationNum();
@@ -146,6 +153,12 @@ void drawTaskbar(Display& d) {
   d.text(X(140), ty, "C:");
   d.setText(netOn ? theme().taskbarText : color::Red, tbBg, sc);
   d.text(X(153), ty, netOn ? "On" : "Off");
+
+  char ms[8]; bool msAlert, msNew;                       // NightSignal: unread messages; "-": not listening
+  if (meshservice::taskbar(ms, sizeof(ms), &msAlert, &msNew)) {
+    d.setText(msAlert ? color::Red : msNew ? color::Green : theme().taskbarText, tbBg, sc);
+    d.text(X(174), ty, ms);
+  }
 
   int rightX = W - 5;
   int bat = boardBattery();
@@ -179,6 +192,10 @@ bool drawTaskbarIfChanged(Display& d) {
                ^ ((uint32_t)(boardBattery() + 1) << 8)
                ^ (storage().sdOk() ? 0x00800000u : 0u)   // repaint when the SD icon appears/disappears
                ^ ((uint32_t)credsCount());
+  char ms[8] = ""; bool msAlert, msNew;
+  meshservice::taskbar(ms, sizeof(ms), &msAlert, &msNew);
+  for (const char* p = ms; *p; p++) sig = sig * 31u + (uint8_t)*p;
+  if (const char* news = meshservice::banner()) for (; *news; news++) sig = sig * 31u + (uint8_t)*news;
   if (sig == lastSig) return false;
   lastSig = sig;
   drawTaskbar(d);

@@ -1,4 +1,5 @@
 #include "kernel.h"
+#include "../modules/mesh/meshtastic/meshservice.h"   // NightSignal's receiver
 #include <Arduino.h>
 #include <WiFi.h>
 #include <esp_wifi.h>
@@ -149,7 +150,12 @@ static void (*s_bgPump)()   = nullptr;
 static bool (*s_bgActive)() = nullptr;
 void kernelSetBackgroundService(void (*pump)(), bool (*active)()) { s_bgPump = pump; s_bgActive = active; }
 bool kernelBackgroundActive() { return s_bgActive ? s_bgActive() : false; }
-void kernelPumpBackground() { if (s_bgPump && s_bgActive && s_bgActive()) s_bgPump(); }
+// NightSignal fork: the mesh receiver is pumped here too, on a path of its own. The slot above stays the portal's, and
+// kernelBackgroundActive() still means "the portal is on".
+void kernelPumpBackground() {
+  if (s_bgPump && s_bgActive && s_bgActive()) s_bgPump();
+  meshservice::pump();
+}
 
 // V1 setup() boot messages (random hacker-style splash line). A representative
 // selection of the V1 startUpMessages[] set.
@@ -445,6 +451,7 @@ void Kernel::begin() {
   // boardBootImage could not malloc the JPG -> blank startup, and the scan was a separate
   // black-screen wait instead of happening under the splash text as in V1.)
   bootSplash(*board().display, sd);        // image + title + random line + sound (full heap)
+  meshservice::begin();                    // NightSignal listens from here on; it takes its 28 KB block before WiFi splits the heap
   bootWifiScanConnect(*board().display);   // V1: scan + auto-connect during the splash text.
   // V1 behaviour: a network joined at boot STAYS joined (taskbar C:On, modules use it directly).
   // Only when boot did NOT connect (no saved creds / AP absent) do we reclaim the ~30K WiFi stack
@@ -979,6 +986,7 @@ static Nav pollSerial(int& runReq) {
           else                                   rx = (board().pins.hat_a >= 0 ? board().pins.hat_a : 1);  // legacy default
         }
         const uint32_t bauds[] = {115200, 9600, 38400};   // V1 baudrate_gps=115200 first
+        meshservice::gpsHold(true);   // (NightSignal reads the same port)
         HardwareSerial gs(1);
         for (uint32_t b : bauds) {
           gs.begin(b, SERIAL_8N1, rx, -1);
@@ -994,6 +1002,7 @@ static Nav pollSerial(int& runReq) {
                         rx, (unsigned long)b, bytes, first.length() ? first.c_str() : "-", sample.c_str());
           if (bytes > 20) break;
         }
+        meshservice::gpsHold(false);
       }
       // ---- SMB serial console (V1 smb_* -> V2 'smb <sub>'), via smb2v::Smb2 ----
       else if (cmd.startsWith("smb")) {
@@ -1803,6 +1812,16 @@ void Kernel::runModule(int index, const char* launchArg) {
     drawMenu();
     return;
   }
+  // NightSignal's receiver stays on beside the tool; it gives way (and comes back at the menu) if the tool needs its memory.
+  struct MeshTool {
+    bool on = true;
+    void end() { if (on) { on = false; meshservice::toolEnds(); } }
+    ~MeshTool() { end(); }
+  } meshTool;
+  if (meshservice::toolStarts(nm, s_caps[index], s_budget[index])) {
+    drawStatus(d, "NightSignal paused", "this tool needs its memory", nm, color::Yellow);
+    delay(900);
+  }
   // Heap pre-check BEFORE constructing (cached budget): refuse instead of
   // OOM-crashing while building the module or inside enter().
   uint32_t need = (uint32_t)s_budget[index] * 1024u;
@@ -1894,6 +1913,8 @@ void Kernel::runModule(int index, const char* launchArg) {
   if (h1 + 512 < h0 && !kernelBackgroundActive() && WiFi.localIP() == IPAddress(0, 0, 0, 0)) {
     Serial.printf("[LEAK] %s left %d bytes unfreed\n", nm, (int)(h0 - h1));  // ~47K on purpose
   }
+
+  meshTool.end();
 
   // V1 runByName chain: a module asked to launch another (e.g. Scan Hosts -> SSH
   // Shell / Web Crawler on the picked host, or a geofence zone action). Run it now
@@ -2067,8 +2088,11 @@ void Kernel::loop() {
     bool wifiWas = (WiFi.getMode() != WIFI_MODE_NULL);
     if (wifiWas) esp_wifi_stop();
     for (;;) {
-      esp_sleep_enable_timer_wakeup(150000ULL);   // 150 ms slice
-      esp_light_sleep_start();
+      if (meshservice::running()) delay(20);         // the screen is off, but the receiver needs the CPU (update() pumps it)
+      else {
+        esp_sleep_enable_timer_wakeup(150000ULL);   // 150 ms slice
+        esp_light_sleep_start();
+      }
       in->update();                                // scan the keyboard
       if (in->nextChar() || in->next() != Nav::NONE) break;   // any key -> wake
     }

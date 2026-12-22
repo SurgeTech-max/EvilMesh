@@ -8,7 +8,7 @@ Fixes flow **NightGlass → NightSignal → here**. Fix the core in NightSignal,
 | The NightSignal commit they are from | `src/modules/mesh/meshtastic/UPSTREAM` |
 | This port's changes to them: 40 nodes, 16 texts, and work buffers that are given back on closing (`MT_WORK`) | `src/modules/mesh/meshtastic/core.patch` |
 | This port's own file among them | `core/scratch.h`, `core/scratch.cpp` |
-| The adapter, written for Evil | `meshnode.*` (keys, files, loop), `meshradio.*` (radio), `meshtastic.*` (screens) |
+| The adapter, written for Evil | `meshnode.*` (keys, files, loop), `meshradio.*` (radio), `meshtastic.*` (screens), `meshservice.*` (the background service) |
 
 The first commit is `569a8ac` (NightSignal 1.2: NightGlass 1.46.1's delivery and 1.47's list of conversations).
 
@@ -28,6 +28,21 @@ The first commit is `569a8ac` (NightSignal 1.2: NightGlass 1.46.1's delivery and
 6. `tools/meshtastic/run_all.sh mutate`: every test must pass. `module_test` runs the adapter against the new core.
 7. `tools/build.sh cardputer`. **The app `.bin` must be 4,194,304 bytes or less:** the build does not check this.
 8. Change `NS_VERSION` in `meshtastic.h`, commit, and test on a device.
+
+## Updating Evil itself
+
+**Do not bring back the removed tools from Evil-M5Project unless the owner of this fork asks for it:** Cap NFC, Chameleon, IR Remote,
+TagTinker, Cap Sub-GHz (with `rf_gate.h`, AGPL), nRF24 Scanner, Cap LoRaWAN, PoisonMesh, PoisonCore, the SX1262 relay in Totem Compass,
+and `binaries/`. A merge would restore them: leave them deleted.
+
+The places in Evil's own files that keep NightSignal running, to be kept in a merge (`grep -rn meshservice src boards`):
+
+| File | What |
+|---|---|
+| `core/kernel.cpp` | `begin()` at power-on; `pump()` in `kernelPumpBackground`; `toolStarts` / `toolEnds` around a tool; no light sleep; the `gps` command |
+| `core/ui.cpp` | `M:` and the new-message line in the taskbar |
+| `board_cardputer.cpp` | `pumpFromInput()` in the keyboard's `update()` |
+| `settings.h`, `sd_usb.h`, `c5_serial.h` | the switch; off for SD on USB; no probing of the cap's pins |
 
 ## The hooks
 

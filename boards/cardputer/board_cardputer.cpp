@@ -7,6 +7,7 @@
 #include <esp_heap_caps.h>
 #include "minimp3_cardputer.h"   // header-only MP3 decode -> PCM -> M5.Speaker.playRaw
 #include "../core/board.h"
+#include "../modules/mesh/meshtastic/meshservice.h"
 #include "../core/storage.h"     // ledOn setting (V1 restoreConfigParameter("ledOn"))
 
 namespace evil {
@@ -346,6 +347,7 @@ class CardputerInput : public Input {
  public:
   void update() override {
     M5Cardputer.update();
+    meshservice::pumpFromInput();   // NightSignal keeps receiving inside tools that wait in loops of their own
     uint32_t now = millis();
     auto st = M5Cardputer.Keyboard.keysState();
     bool pressed = M5Cardputer.Keyboard.isPressed();
