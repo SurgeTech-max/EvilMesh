@@ -363,7 +363,7 @@ struct MeshtasticModule::Screens {
       int o = 0;
       const auto add = [&](const char* fmt, auto... v) { if (o < 40) o += snprintf(a + o, sizeof(a) - (size_t)o, fmt, v...); };
       if (t.devMs) {
-        if (t.has & MT_TH_BAT) { if (t.battery > 100) add("powered "); else add("bat %u%% ", (unsigned)t.battery); }
+        if (t.has & MT_TH_BAT) { if (t.battery > 100) add("%s", "powered "); else add("bat %u%% ", (unsigned)t.battery); }
         if (t.has & MT_TH_V) add("%u.%02uV ", t.mV / 1000u, t.mV % 1000u / 10u);
         if (t.has & MT_TH_UP) add("up %luh ", (unsigned long)(t.uptime / 3600));
       }

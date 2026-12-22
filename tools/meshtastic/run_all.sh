@@ -9,6 +9,7 @@ mkdir -p "$MT_TEST_OUT"; rm -f "$MT_TEST_OUT"/*.status
 T=tools/meshtastic
 t() { local n=$1; shift; ( s=$SECONDS; "$@" > "$MT_TEST_OUT/$n.log" 2>&1; echo "$? $((SECONDS - s))" > "$MT_TEST_OUT/$n.status" ) & }
 t crosscheck $PYTHON $T/crosscheck.py
+t module_test bash $T/module_test/run.sh
 t pki_check bash $T/pki_check/run.sh 300
 [ -n "$MT_PB" ] && t phone_check sh $T/mt_phone_check/run.sh "$MT_PB"
 # the 8 runs of each layout in two halves (seeds 1-4 and 5-8), each with a folder of its own

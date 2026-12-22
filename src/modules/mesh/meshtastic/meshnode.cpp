@@ -41,6 +41,7 @@ static const int LOG_BUF = 2048;
 static const uint32_t LOG_QUIET_MS = 4000;
 static const uint32_t STORE_EVERY_MS = 5 * 60 * 1000;
 static const int KEYS_MAX = 500;                    // lines of keys.txt
+static const int NODES_FILE = 64;                   // nodes in nodes.txt (NightSignal's MT_NODES)
 static const int CHAT_ROOM = 8;                     // texts kept free of the file of older ones: the last 8
 
 struct Node {
@@ -711,6 +712,25 @@ static bool saveNodes() {
     if (ok && (x = mtsNodeRawLine(r, N->line, MTS_LINE_MAX)) > 0) ok = putLine(f, x);
     if (ok && (x = mtsNodeFlagLine(r, N->line, MTS_LINE_MAX)) > 0) ok = putLine(f, x);
   }
+  // NightSignal lists 64 nodes and this module 40: those there is no room for here stay in the file as they are.
+  fs::File old = storage().exists(NODES_PATH) ? storage().open(NODES_PATH, FILE_READ, false) : fs::File();
+  bool more = old;
+  uint32_t carried = 0;                             // the node whose lines are being carried over (0: none)
+  for (int total = n; ok && more;) {
+    readLine(old, N->line, sizeof(N->line), &more);
+    MtNodeRec r;
+    char kind;
+    uint32_t a, b;
+    uint8_t v;
+    if (mtsNodeParse(N->line, &r)) {
+      carried = r.num != M->myNum && !mtmNode(M, r.num) && total < NODES_FILE ? r.num : 0;
+      total += carried != 0;
+      a = r.num;
+    } else if (!(mtsChParse(N->line, &kind, &a, &b, &v) && kind == 'X') && !mtsNodeFlagParse(N->line, &a, &v) &&
+               !mtsNodeRawParse(N->line, &a, r.rawShort, r.rawLong)) continue;
+    if (carried && a == carried) ok = putLine(f, (int)strlen(N->line));
+  }
+  if (old) old.close();
   return finishFile(f, NODES_PATH, ok);
 }
 static bool saveChat() {
