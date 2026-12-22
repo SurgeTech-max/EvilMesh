@@ -157,6 +157,7 @@
 #include "modules/subghz/cap_subghz.h"
 #include "modules/nrf24/nrf24_scanner.h"
 #include "modules/lora/cap_lorawan.h"
+#include "modules/mesh/meshtastic/meshtastic.h"
 #endif
 #include "modules/lora/poison_mesh.h"
 #include "modules/lora/poison_core.h"
@@ -356,6 +357,7 @@ static ModuleFactory s_modules[] = {
     MKF(SdCardDlModule),        // 116 Download /evil Files (WiFi, updater)
 #ifndef EVIL_LITE
     MKF(Nrf24ScannerModule),    // 117 nRF24 Scanner (2.4GHz RPD visualizer; needs Hydra RF / nRF24 cap)
+    MKF(MeshtasticModule),      // 118 NightSignal (Meshtastic on the Cap LoRa-1262)
 #endif
     // V1 parity: menu is exactly V1's 115 items. BLE Scan and System Info (former V2-only
     // extras) are removed from the menu per the user; System Info stays on the `sysinfo` serial
@@ -449,6 +451,7 @@ static uint8_t s_cats[] = {
   CAT_NET,                                                       // 116 download /evil (WiFi)
 #ifndef EVIL_LITE
   CAT_SUBGHZ,                                                    // 117 nRF24 scanner (2.4GHz RF cap)
+  CAT_MESH,                                                      // 118 nightsignal (Meshtastic)
 #endif
 };
 

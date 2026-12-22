@@ -1,0 +1,146 @@
+--- a/core/mtmesh.cpp
++++ b/core/mtmesh.cpp
+@@ -1,3 +1,4 @@
++#include "scratch.h"
+ #include "mtmqtt.h"
+ #include "mtmesh.h"
+ 
+@@ -1003,8 +1004,8 @@
+ }
+ // (1.46) What `d` takes in a frame as seal() sends it, flags field and all (too large to encode: more than any frame).
+ static int dataSize(const MtData* d) {
+-    static MtData x;
+-    static uint8_t tmp[MT_FRAME_MAX];
++    MT_WORK(MtData, x);
++    MT_WORK(uint8_t[MT_FRAME_MAX], tmp);
+     x = *d;
+     x.hasBitfield = true;
+     x.bitfield |= 1u;
+@@ -1111,7 +1112,7 @@
+ static int seal(MtMesh* m, uint32_t to, uint32_t id, bool wantAck, uint8_t hops, const MtData* d0, uint8_t* frame, int cap,
+                 uint8_t ch = 0, bool pki = false, uint32_t nowMs = 0) {
+     // (1.41) As a Meshtastic node sends everything: the bitfield present, "OK to MQTT" (bit 0) as set (off to start with)
+-    static MtData dd;
++    MT_WORK(MtData, dd);
+     dd = *d0;
+     dd.hasBitfield = true;
+     // bit 0 "OK to MQTT" as set, bit 1 "wants a response" as Meshtastic's router sets them (Router.cpp, 2.8.3)
+@@ -1546,7 +1547,7 @@
+ }
+ bool mtmPhoneNeighbours(MtMesh* m, uint32_t nowMs, uint32_t unixNow, uint32_t reqId) {
+     if (!m->app.neigh) return false;
+-    static MtPhonePacket p;
++    MT_WORK(MtPhonePacket, p);
+     memset(&p, 0, sizeof(p));
+     p.d.len = neighEncode(m, nowMs, p.d.payload, sizeof(p.d.payload));
+     if (p.d.len <= 0) return false;
+@@ -1926,8 +1927,8 @@
+ static void ackTo(MtMesh* m, uint32_t to, uint32_t requestId, uint32_t nowMs, uint8_t ch, uint32_t err, uint8_t hops, bool again) {
+     if (m->mqttIn) {                                         // (1.46) it came from the MQTT server: acknowledged the way it
+         if (err) return;                                     // came (if uplink is on), never over the air
+-        static MtData d;
+-        static uint8_t frame[MT_FRAME_MAX];
++        MT_WORK(MtData, d);
++        MT_WORK(uint8_t[MT_FRAME_MAX], frame);
+         memset(&d, 0, sizeof(d));
+         d.portnum = MT_PORT_ROUTING;
+         d.requestId = requestId;
+@@ -2068,7 +2069,7 @@
+     if (d->sigLen == 0) return true;                         // not signed: taken (2.8's Balanced)
+     if (d->sigLen != MT_SIG_SIZE) { m->sigBad++; return false; }   // damaged
+     const MtNodeRec* r = nodeFind(m, a->from);
+-    static MtUser u;
++    MT_WORK(MtUser, u);
+     const bool card = d->portnum == MT_PORT_NODEINFO;
+     const bool cardKey = card && mtUserDecode(d->payload, d->len, &u) && u.publicKeyLen == 32;
+     const uint8_t* key = r && r->hasKey ? r->key : nullptr;
+@@ -2121,8 +2122,8 @@
+ // Meshtastic's relays add theirs (towards the target, or on the way back when it answers one). The new frame's length, 0:
+ // passed on as it is.
+ static int traceHop(MtMesh* m, const MtAir* a, const MtData* d, uint8_t ch, float snr, uint8_t* out, int cap) {
+-    static MtAir a2;
+-    static MtData d2;
++    MT_WORK(MtAir, a2);
++    MT_WORK(MtData, d2);
+     MtRoute rt;
+     if (!mtRouteDecode(d->payload, d->len, &rt)) return 0;
+     mtRouteStep(&rt, d->requestId == 0, hopsAway(a, d->hasBitfield), snr, m->myNum);
+@@ -2134,8 +2135,8 @@
+ }
+ 
+ MtRx mtmOnFrame(MtMesh* m, const uint8_t* f, int n, int rssi, float snr, uint32_t nowMs, uint32_t unixNow) {
+-    static MtAir a;                                          // (kept off the stack: about 260 bytes)
+-    static uint8_t plain[MT_FRAME_MAX];
++    MT_WORK(MtAir, a);                                        // (kept off the stack: about 260 bytes)
++    MT_WORK(uint8_t[MT_FRAME_MAX], plain);
+     MtData d;
+     bool sigOk = false;                                      // (1.45) its signature verified
+     const uint8_t* const air = f;                            // (1.46) as heard
+@@ -2195,7 +2196,7 @@
+         }
+         if (a.from == m->myNum) return ownHeard(m, &a, unixNow, nowMs, rssi, snr);
+         if (!sigCheck(m, &a, &d, nowMs, &sigOk)) return MTR_REFUSED;   // (1.45) before it is passed on or remembered
+-        static uint8_t traced[MT_FRAME_MAX];                 // (1.46) a traceroute passed on carries this device as a hop
++        MT_WORK(uint8_t[MT_FRAME_MAX], traced);                 // (1.46) a traceroute passed on carries this device as a hop
+         const int tl = m->relayOn && !m->mqttIn && d.portnum == MT_PORT_TRACEROUTE && a.to != m->myNum ? traceHop(m, &a, &d, ch, snr, traced, sizeof(traced)) : 0;
+         if (tl > 0) { f = traced; n = tl; }
+         if (!m->mqttIn) relayHeard(m, f, n, &a, snr, nowMs, true);   // (1.44) role CLIENT: passed on? (every copy is looked at)
+@@ -2717,7 +2718,7 @@
+ 
+ void mtmPhoneEnv(MtMesh* m, uint32_t unixNow) {
+     if (m->env.kind != MT_TELE_ENV) return;
+-    static MtPhonePacket p;
++    MT_WORK(MtPhonePacket, p);
+     memset(&p, 0, sizeof(p));
+     p.from = m->myNum;
+     p.to = MT_BROADCAST;
+--- a/core/mtmesh.h
++++ b/core/mtmesh.h
+@@ -22,8 +22,8 @@
+ #include "mtradio.h"
+ #include "mttele.h"
+ 
+-static const int MT_NODES = 64;                       // nodes remembered (the oldest heard goes first)
+-static const int MT_CHAT = 32;                        // texts kept for the screen
++static const int MT_NODES = 40;                       // nodes remembered (the oldest heard goes first)
++static const int MT_CHAT = 16;                        // texts kept for the screen
+ // (NightSignal 1.1: 40 and 16 before.) What NightGlass has room for, and so what goes into the files both use; the rest is
+ // kept in /nightsignal/.
+ static const int MT_NODES_SHARED = 40;
+--- a/core/mtstore.cpp
++++ b/core/mtstore.cpp
+@@ -1,3 +1,4 @@
++#include "scratch.h"
+ #include "mtstore.h"
+ 
+ #include <stdio.h>
+@@ -136,7 +137,7 @@
+         {false, 0, MTC_FAILED}, {false, 0, 1}, {false, 0, 15}, {true, 0, 0xFFFFFFFFll}};
+     for (int i = 1; i < 9; i++)
+         if (!num(f[i], l[i], R[i].hex, R[i].lo, R[i].hi, &v[i])) return false;
+-    static MtChat t;                                         // (about 240 bytes: off the stack)
++    MT_WORK(MtChat, t);                                        // (about 240 bytes: off the stack)
+     memset(&t, 0, sizeof(t));
+     if (!getHex(f[9], l[9], t.text, (int)sizeof(t.text)) || !t.text[0]) return false;
+     if (l[10] && !getHex(f[10], l[10], t.emo, (int)sizeof(t.emo))) return false;
+--- a/core/x25519.cpp
++++ b/core/x25519.cpp
+@@ -1,3 +1,4 @@
++#include "scratch.h"
+ #include "x25519.h"
+ 
+ #include <string.h>
+@@ -103,8 +104,11 @@
+ 
+ void x25519(uint8_t out[32], const uint8_t scalar[32], const uint8_t point[32]) {
+     // (kept off the stack: about 2 KB, and the Cardputer's loop task has 8 KB; called from one task only)
+-    static uint8_t k[32];
+-    static Fe x1, x2, z2, x3, z3, a, aa, b, bb, e, c, d, da, cb, t;
++    MT_WORK(uint8_t[32], k);
++    struct Work { Fe x1, x2, z2, x3, z3, a, aa, b, bb, e, c, d, da, cb, t; };
++    MT_WORK(Work, w);
++    Fe &x1 = w.x1, &x2 = w.x2, &z2 = w.z2, &x3 = w.x3, &z3 = w.z3, &a = w.a, &aa = w.aa, &b = w.b, &bb = w.bb, &e = w.e, &c = w.c, &d = w.d,
++       &da = w.da, &cb = w.cb, &t = w.t;
+     memcpy(k, scalar, 32);
+     x25519Clamp(k);
+     feUnpack(x1, point);

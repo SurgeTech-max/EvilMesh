@@ -1,4 +1,4 @@
-// (EvilMesh) The working buffers NightSignal's core keeps as `static` variables, so that they are off the stack. There
+// (this port) The working buffers NightSignal's core keeps as `static` variables, so that they are off the stack. There
 // they stay in memory for good; here they live in one block that the module takes when it opens and gives back when it
 // closes. MT_WORK(Type, name) stands where `static Type name;` stood: it starts as zeros and keeps its contents, the same.
 #pragma once
