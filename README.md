@@ -1,3 +1,10 @@
+> [!IMPORTANT]
+> **NightSignal.** This fork of Evil-M5Project adds NightSignal 1.2, a Meshtastic messenger for the Cap LoRa-1262 on the
+> Cardputer-Adv: [what it does, flashing, tests](docs/NIGHTSIGNAL_MODULE.md) · [updating its message core](docs/UPSTREAM.md).
+>
+> **For private use only, not for redistribution**, while the licence of `src/modules/subghz/rf_gate.h` (AGPL) is marked
+> unresolved in [LICENSES.md](LICENSES.md).
+
 <div align="center">
   
   # Evil-M5Project

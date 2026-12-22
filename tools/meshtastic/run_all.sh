@@ -15,7 +15,7 @@ t pki_check bash $T/pki_check/run.sh 300
 # the 8 runs of each layout in two halves (seeds 1-4 and 5-8), each with a folder of its own
 t relay_stress_1 env MT_TEST_OUT="$MT_TEST_OUT/a" sh $T/mt_relay_stress.sh 4 1
 t relay_stress_2 env MT_TEST_OUT="$MT_TEST_OUT/b" sh $T/mt_relay_stress.sh 4 5
-t dm_model env ONLY_NEW=1 bash $T/mt_dm_model.sh 100 1
+t dm_model bash $T/mt_dm_model.sh 100 1
 [ "$1" = mutate ] && t relay_mutants sh $T/mt_relay_stress.sh mutate      # (four broken copies at a time: slower)
 wait
 bad=0
