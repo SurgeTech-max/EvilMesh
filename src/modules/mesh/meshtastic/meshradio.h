@@ -10,7 +10,11 @@
 namespace evil {
 namespace meshradio {
 
-bool begin(const MtRadioPlan& plan, bool rxBoost);   // false: no cap, or the chip does not answer (why())
+// Brought up in small steps, so that no chip can stop the main loop: begin(), then bring() once a loop until it is not MORE.
+enum class Bring { MORE, UP, FAILED };
+void begin(const MtRadioPlan& plan, bool rxBoost);
+Bring bring();                                       // FAILED: no cap, or the chip does not answer (why())
+bool bringing();
 void end();                                          // the chip released, the antenna switch as it was found
 bool up();
 const char* why();                                   // why it is not up, for the screen

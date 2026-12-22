@@ -47,7 +47,7 @@ inline void ensureLoaded() {
   size_t n = f.size();
   if (n == 0 || n > 8192) { f.close(); return; }
   String s; s.reserve(n + 1);
-  while (f.available()) s += (char)f.read();
+  for (int c; f.available() && (c = f.read()) >= 0;) s += (char)c;   // (a card that stops answering ends it)
   f.close();
   raw() = s;
   Serial.printf("[EVILPINS] /evil/evilpins.conf loaded (%u bytes), mac=%s\n",

@@ -50,8 +50,8 @@ For each file `news` lists on the left, compare its change with the place on the
 
 | NightSignal | Here | Look for |
 |---|---|---|
-| `mtmesh.h` | `meshnode.cpp`, `start()` and `poll()` | new fields or calls NightSignal sets at the start or in its loop |
-| `src/mtapp.cpp`, files | `meshnode.cpp`: `confLine`, `ownKey`, `savePeerKeys`, `saveNodes`, `loadChat` | new lines or files on the card. The formats must stay the same: the card is shared |
+| `mtmesh.h` | `meshnode.cpp`, `startStep()` and `poll()` | new fields or calls NightSignal sets at the start or in its loop |
+| `src/mtapp.cpp`, files | `meshnode.cpp`: `confLine`, `ownKey`, `savePeerKeys`, `saveNodes`, `chatLine` | new lines or files on the card. The formats must stay the same: the card is shared |
 | `src/mtapp.cpp`, screens | `meshtastic.cpp` | new message states or reasons (`MTC_`, `MTW_`) |
 | `src/mtapp.cpp`, `logEvents` | `meshnode.cpp`, `logEvents` | new `MtEvent` kinds |
 | `src/meshapp.cpp`, `poll` | `meshnode.cpp`, `radioLoop` | the order: receive, acknowledge, gap, listen, send |

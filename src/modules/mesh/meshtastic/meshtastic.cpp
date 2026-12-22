@@ -39,13 +39,27 @@ struct MeshtasticModule::Screens {
   Conv newsAt = {0, 0};                             // where Tab goes: the last text announced
   bool newsSet = false;
   Pages* old = nullptr;                             // the pages before the ones in memory, while they are open
-  MtMesh* M;
+  MtMesh* M = nullptr;                              // null until the node runs
   Display& g;
 
-  Screens(MtMesh* m, Display& d) : M(m), g(d) {}
+  explicit Screens(Display& d) : g(d) {}
   ~Screens() { closeOlder(); }
 
   void say(const char* s) { snprintf(note, sizeof(note), "%s", s); noteMs = millis(); redraw = true; }
+
+  void drawStart() {
+    const char* why;
+    const char* step = meshservice::progress(&why);
+    redraw = false;
+    drawnMs = millis();
+    g.clear(BG);
+    put(6, 2, TITLE, "NIGHTSIGNAL");
+    char line[40];
+    if (step) { snprintf(line, sizeof(line), "starting: %.24s", step); put(6, 30, DIM, line); }
+    else for (int y = 30; *why && y < 70; y += 12) { snprintf(line, sizeof(line), "%.38s", why); put(6, y, RD, line); why += strlen(line); }
+    put(6, 120, DIM, "Back leaves");
+    g.flush();
+  }
 
   // ---- drawing helpers
   void put(int x, int y, Color fg, const char* s, Color bg = BG) { g.setText(fg, bg, 1.0f); g.text(x, y, s); }
@@ -527,8 +541,8 @@ bool MeshtasticModule::enter(Context& ctx) {
   Serial.printf("[NightSignal] version " NS_VERSION " opening: heap %u free, %u largest block\n", (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
   const char* why = "not enough memory";
   if (meshservice::openScreen(&why)) {
-    s_ = new (std::nothrow) Screens(meshnode::mesh(), ctx.display);
-    if (s_) return true;
+    s_ = new (std::nothrow) Screens(ctx.display);
+    if (s_) return true;                            // (the node may still be on its way up: loop() shows it)
     why = "not enough memory";
     meshservice::closeScreen();
   }
@@ -545,6 +559,13 @@ bool MeshtasticModule::enter(Context& ctx) {
 
 Tick MeshtasticModule::loop(Context& ctx) {
   Screens& s = *s_;                                 // (the node has had its turn: the kernel pumps the service)
+  if (!meshservice::running()) {                    // on its way up, a step a loop; or it gave up
+    if (ctx.nav == Nav::BACK) return Tick::DONE;
+    if (s.M) { s.closeOlder(); s.typing(false); s.composing = false; s.M = nullptr; s.redraw = true; }
+    if (s.redraw || millis() - s.drawnMs >= 250) s.drawStart();
+    return Tick::CONTINUE;
+  }
+  if (!s.M) { s.M = meshnode::mesh(); s.redraw = true; }
   s.news();
   const Nav nav = ctx.nav;
   const char k = ctx.key;

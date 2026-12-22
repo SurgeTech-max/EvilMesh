@@ -19,7 +19,8 @@ class File {
   int available() { return (int)(size() - position()); }
   bool seek(uint32_t to) { return fseek(f.get(), (long)to, SEEK_SET) == 0; }
   int read() { return fgetc(f.get()); }
-  size_t read(uint8_t* b, size_t n) { return fread(b, 1, n, f.get()); }
+  static inline void (*cost)(size_t) = nullptr;     // boot_test.cpp: reading takes time
+  size_t read(uint8_t* b, size_t n) { if (cost) cost(n); return fread(b, 1, n, f.get()); }
   size_t write(const uint8_t* b, size_t n) {
     size_t w = n;
     if (cardRoom >= 0) { if ((long)w > cardRoom) w = (size_t)cardRoom; cardRoom -= (long)w; }

@@ -19,6 +19,9 @@ static MtDuty s_duty;
 
 struct Radio {
   MtRadioPlan plan;
+  uint8_t step = 0;                           // of the way up (bring); UP_STEP: it is up
+  bool rxBoost = false;
+  uint32_t stepMs = 0;
   bool sending = false;
   uint32_t sendStart = 0, sendAir = 0;
   Sent last = {};
@@ -37,6 +40,9 @@ struct Radio {
   uint8_t ioe[3] = {0, 0, 0};                 // the port expander's registers as they were found
 #endif
 };
+static const uint8_t UP_STEP = 0xff;
+static const uint32_t READY_MS = 1000;        // after a reset the chip is ready within some ms
+static const uint32_t BEGIN_MS = 400, CALL_MS = 200;   // RadioLib's whole start (some 50 ms if all is well); any one use after it
 static Radio* R = nullptr;
 static const char* s_why = "off";
 
@@ -68,7 +74,9 @@ static void antennaBack() {}
 static bool dio1() { return digitalRead(plora::IRQ) == HIGH; }
 
 // ---- listening
+static void arm(uint32_t ms = CALL_MS) { plora::hal().arm(ms); }   // no call into the chip outlasts this (poison_radio.h)
 static int16_t startRx() {
+  arm();
   R->sense.seen = false;
   return plora::s_sx->startReceive(RADIOLIB_SX126X_RX_TIMEOUT_INF, RADIOLIB_IRQ_RX_DEFAULT_FLAGS | (1UL << RADIOLIB_IRQ_PREAMBLE_DETECTED),
                                    RADIOLIB_IRQ_RX_DEFAULT_MASK, 0);
@@ -85,46 +93,84 @@ static void listen() {
 }
 
 // ---- up and down
-bool up() { return R != nullptr; }
+bool up() { return R && R->step == UP_STEP; }
+bool bringing() { return R && R->step != UP_STEP; }
+// A chip that stopped answering is let go (and tried again later, in small steps): asked on, it would cost time at every turn.
+static bool lost() {
+  if (!plora::hal().dead()) return false;
+  Serial.println("[NightSignal] the radio stopped answering");
+  end();
+  s_why = "radio stopped answering";
+  return true;
+}
 const char* why() { return s_why; }
 
-bool begin(const MtRadioPlan& plan, bool rxBoost) {
+void begin(const MtRadioPlan& plan, bool rxBoost) {
   end();
-  if (!capAttached()) { s_why = "LoRa cap not found"; return false; }
+  s_why = "not enough memory";
   R = new (std::nothrow) Radio();
-  if (!R) { s_why = "not enough memory"; return false; }
+  if (!R) return;
   R->plan = plan;
-  int16_t st = -1;
-  if (!antennaOn()) s_why = "antenna switch failed";
-  else {
-    // (twice: the wrapper asks the chip for a register first, and a chip that sleeps only wakes up at that)
-    const auto start = [&] {
-      return plora::begin(plan.freqMhz, plan.bwKhz, (uint8_t)plan.sf, (uint8_t)plan.cr, ML_SYNC, (int8_t)plan.powerDbm, ML_PREAMBLE);
-    };
-    s_why = "radio not answering";
-    if (start() || (delay(5), start())) {
+  R->rxBoost = rxBoost;
+  s_why = "radio starting";
+}
+
+static Bring failed(const char* why, int16_t st = 0) {
+  Serial.printf("[NightSignal] %s (driver code %d)\n", why, (int)st);
+  end();
+  s_why = why;
+  return Bring::FAILED;
+}
+Bring bring() {
+  if (!R) return Bring::FAILED;
+  switch (R->step) {
+    case 0:                                         // the cap, its antenna switch, and the chip's reset
+      if (!capAttached()) return failed("LoRa cap not found");
+      if (!antennaOn()) return failed("antenna switch failed");
+      evilpins::loadLora(plora::NSS, plora::IRQ, plora::RST, plora::BUSY);
+      pinMode(plora::NSS, OUTPUT); digitalWrite(plora::NSS, HIGH);
+      pinMode(plora::BUSY, INPUT);
+      pinMode(plora::RST, OUTPUT); digitalWrite(plora::RST, LOW);
+      delay(1);
+      digitalWrite(plora::RST, HIGH);
+      R->stepMs = millis();
+      R->step = 1;
+      return Bring::MORE;
+    case 1:                                         // ready when BUSY goes low: looked at once a loop, not waited for
+      if (millis() - R->stepMs < 5) return Bring::MORE;
+      if (digitalRead(plora::BUSY) == HIGH) return millis() - R->stepMs < READY_MS ? Bring::MORE : failed("radio not ready (BUSY stays high)");
+      R->step = 2;
+      return Bring::MORE;
+    case 2: case 3: {                               // (twice, as before: a loop apart)
+      const MtRadioPlan& p = R->plan;
+      arm(BEGIN_MS);
+      if (plora::begin(p.freqMhz, p.bwKhz, (uint8_t)p.sf, (uint8_t)p.cr, ML_SYNC, (int8_t)p.powerDbm, ML_PREAMBLE)) { R->step = 4; return Bring::MORE; }
+      return ++R->step < 4 ? Bring::MORE : failed("radio not answering");
+    }
+    case 4: {
+      arm();
       SX1262* sx = plora::s_sx;
-      st = sx->standby();
+      int16_t st = sx->standby();
       if (st == RADIOLIB_ERR_NONE) st = sx->setRegulatorLDO();   // as NightSignal runs it (the wrapper asks for the DC-DC)
       if (st == RADIOLIB_ERR_NONE) {
-        sx->setRxBoostedGainMode(rxBoost);
+        sx->setRxBoostedGainMode(R->rxBoost);
         st = startRx();
       }
+      if (st != RADIOLIB_ERR_NONE) return failed("radio not answering", st);
+      const MtRadioPlan& p = R->plan;
+      Serial.printf("[NightSignal] radio up: %.3f MHz, %.0f kHz, SF%d, 4/%d, sync 0x%02x, %d dBm\n", (double)p.freqMhz, (double)p.bwKhz, p.sf,
+                    p.cr, ML_SYNC, p.powerDbm);
+      R->step = UP_STEP;
+      s_why = "";
+      return Bring::UP;
     }
   }
-  if (st != RADIOLIB_ERR_NONE) {
-    Serial.printf("[NightSignal] %s (driver code %d)\n", s_why, (int)st);
-    end();
-    return false;
-  }
-  s_why = "";
-  Serial.printf("[NightSignal] radio up: %.3f MHz, %.0f kHz, SF%d, 4/%d, sync 0x%02x, %d dBm\n", (double)plan.freqMhz, (double)plan.bwKhz, plan.sf,
-                plan.cr, ML_SYNC, plan.powerDbm);
-  return true;
+  return Bring::UP;
 }
 
 void end() {
   if (!R) return;
+  arm();
   if (plora::s_sx && R->sending) plora::s_sx->finishTransmit();
   plora::end();
   antennaBack();
@@ -148,12 +194,14 @@ uint32_t scans() { return R ? R->scans : 0; }
 uint32_t scansBusy() { return R ? R->scansBusy : 0; }
 
 bool busy() {
-  if (!R || !R->sending) return false;
+  if (!up() || !R->sending) return false;
   const bool done = dio1();
   if (!done && millis() - R->sendStart < 15000) return true;
+  arm();
   const int16_t st = plora::s_sx->finishTransmit();
   R->sending = false;
   listen();
+  if (lost()) return false;
   R->last = {R->seq, R->sendAir, (int)(int32_t)(millis() - (R->sendStart + R->sendAir)), done && st == RADIOLIB_ERR_NONE};
   if (!R->last.ok) Serial.printf("[NightSignal] send failed (driver code %d)\n", done ? (int)st : RADIOLIB_ERR_TX_TIMEOUT);
   return false;
@@ -162,6 +210,7 @@ bool busy() {
 // A frame that arrived since the last receive() would be lost by a send: it is read first, and given next.
 static void holdWaiting() {
   if (R->heldLen != 0 || !dio1()) return;
+  arm();
   const size_t len = plora::s_sx->getPacketLength();
   const int16_t st = plora::s_sx->readData(R->held, len > sizeof(R->held) ? sizeof(R->held) : len);
   R->heldRssi = (int)lroundf(plora::s_sx->getRSSI());
@@ -170,14 +219,16 @@ static void holdWaiting() {
 }
 
 bool send(const uint8_t* frame, int len) {
-  if (!R || len <= 0 || busy()) return false;
+  if (!up() || len <= 0 || busy() || !up()) return false;   // (busy() may find the chip gone)
   const uint32_t air = mtFrameAirMs(len, R->plan.sf, R->plan.bwKhz, R->plan.cr);
   if (dutyLimited()) {
     if (!mtDutyAllows(&s_duty, mtRegion(R->plan.region), millis(), air, false)) return false;
     mtDutyAdd(&s_duty, millis(), air);
   }
   holdWaiting();
+  arm();
   const int16_t st = plora::s_sx->startTransmit(frame, (size_t)len);
+  if (lost()) return false;
   if (st != RADIOLIB_ERR_NONE) {
     Serial.printf("[NightSignal] send failed (driver code %d)\n", (int)st);
     listen();
@@ -191,12 +242,17 @@ bool send(const uint8_t* frame, int len) {
 }
 
 int receive(uint8_t* buf, int cap, int* rssi, float* snr) {
-  if (!R) return 0;
-  if (R->needRx && !busy() && millis() - R->rxRetryMs >= R->rxRetryGap) listen();
+  if (!up()) return 0;
+  if (R->needRx && !busy() && up() && millis() - R->rxRetryMs >= R->rxRetryGap) {
+    listen();
+    if (lost()) return 0;
+  }
+  if (!up()) return 0;                              // (busy() lets a chip go that stopped answering)
   if (R->heldLen == 0) {
-    if (busy() || !dio1()) return 0;
+    if (busy() || !up() || !dio1()) return 0;
     holdWaiting();
     listen();
+    if (lost()) return 0;
   }
   const int n = R->heldLen;
   R->heldLen = 0;
@@ -211,8 +267,10 @@ int receive(uint8_t* buf, int cap, int* rssi, float* snr) {
 static bool scanFinds() {
   const uint32_t t0 = millis(), limit = (uint32_t)(8.0f * (float)(1u << R->plan.sf) / R->plan.bwKhz) + 20u;
   bool found = false;
+  arm();
   if (plora::s_sx->startChannelScan() == RADIOLIB_ERR_NONE) {
     while (!dio1() && millis() - t0 < limit) delay(1);
+    arm();
     found = dio1() && plora::s_sx->getChannelScanResult() == RADIOLIB_LORA_DETECTED;
   }
   R->scans++;
@@ -222,26 +280,31 @@ static bool scanFinds() {
 }
 
 bool channelBusy(bool scan) {
-  if (!R || R->sending || R->needRx) return false;
+  if (!up() || R->sending || R->needRx) return false;
   const float symMs = (float)(1u << R->plan.sf) / R->plan.bwKhz;
+  arm();
   const uint32_t f = plora::s_sx->getIrqFlags();
+  if (lost()) return true;
   if (f & RADIOLIB_SX126X_IRQ_RX_DONE) return scan;           // ended just now: read it first
   if (mlSenseBusy(&R->sense, f & RADIOLIB_SX126X_IRQ_HEADER_VALID, f & RADIOLIB_SX126X_IRQ_PREAMBLE_DETECTED,
                   (uint32_t)(((float)ML_PREAMBLE + 20.0f) * symMs), millis())) return true;
   if (R->scanBusy && millis() - R->scanBusyMs < (uint32_t)((float)ML_PREAMBLE * symMs)) return true;   // (the flags take over)
   R->scanBusy = false;
   if (!scan) return false;
-  R->scanBusy = scanFinds();
+  const bool found = scanFinds();
+  if (lost()) return true;
+  R->scanBusy = found;
   R->scanBusyMs = millis();
   return R->scanBusy;
 }
 
 int noise(uint8_t* out, int n) {
-  if (!R || busy()) return 0;
+  if (!up() || busy() || !up()) return 0;
   holdWaiting();
-  for (int i = 0; i < n; i++) out[i] = plora::s_sx->randomByte();
-  listen();
-  return n;
+  int got = 0;
+  for (; got < n && !plora::hal().dead(); got++) { arm(); out[got] = plora::s_sx->randomByte(); }
+  if (!plora::hal().dead()) listen();
+  return lost() ? 0 : got;
 }
 
 }  // namespace meshradio

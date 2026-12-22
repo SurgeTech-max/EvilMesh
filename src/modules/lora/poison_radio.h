@@ -43,6 +43,40 @@ static bool          s_on  = false;
 static bool          s_rx  = false;
 static void IRAM_ATTR isr() { s_irq = true; }
 
+// RadioLib waits for the BUSY line up to a second a transfer, up to ten times over in its search for the chip, and after
+// "send" without any limit. The main loop has no watchdog, so a chip that keeps BUSY high would stop the whole device. This
+// is RadioLib's own Arduino layer with a deadline: past it, or once BUSY stays high too long, the calls below give up: the
+// line reads low, the chip "answers" zeros (RadioLib: chip not found) and RadioLib's own time limits are over at once.
+class BoundedHal : public ArduinoHal {
+ public:
+  static constexpr uint32_t BUSY_MAX_MS = 100;      // the chip's longest: some 10 ms (start of the oscillator, calibration)
+  BoundedHal() : ArduinoHal(SPI) {}
+  void arm(uint32_t ms) { from_ = ::millis(); limit_ = ms; dead_ = high_ = false; skew_ = 0; }   // before each use of the chip
+  bool dead() const { return dead_; }
+  void watch(uint32_t busyPin) { busy_ = busyPin; }
+
+  uint32_t digitalRead(uint32_t pin) override {
+    if (pin != busy_) return ArduinoHal::digitalRead(pin);
+    if (gone() || !ArduinoHal::digitalRead(pin)) { high_ = false; return LOW; }
+    if (!high_) { high_ = true; highMs_ = ::millis(); }
+    if (::millis() - highMs_ >= BUSY_MAX_MS) { dead_ = true; return LOW; }
+    return HIGH;
+  }
+  void delay(RadioLibTime_t ms) override { if (!gone()) ArduinoHal::delay(ms); }
+  RadioLibTime_t millis() override { if (gone()) skew_ += 5000; return ::millis() + skew_; }
+  RadioLibTime_t micros() override { return ::micros() + skew_ * 1000u; }
+  void spiBeginTransaction() override { if ((open_ = !gone())) ArduinoHal::spiBeginTransaction(); }
+  void spiTransfer(uint8_t* out, size_t len, uint8_t* in) override { if (open_) ArduinoHal::spiTransfer(out, len, in); else memset(in, 0, len); }
+  void spiEndTransaction() override { if (open_) ArduinoHal::spiEndTransaction(); open_ = false; }
+
+ private:
+  bool gone() { if (!dead_ && ::millis() - from_ >= limit_) dead_ = true; return dead_; }
+  uint32_t busy_ = RADIOLIB_NC, from_ = 0, limit_ = 0, highMs_ = 0;
+  RadioLibTime_t skew_ = 0;
+  bool dead_ = false, high_ = false, open_ = false;
+};
+inline BoundedHal& hal() { static BoundedHal h; return h; }
+
 // Fast RadioLib-free presence probe (reg 0x0740 LoRaSyncWord triple-read) so a
 // missing HAT fails instantly instead of hanging 5-10 s inside begin().
 inline bool probe() {
@@ -65,7 +99,7 @@ inline void end() {
   s_on = false; s_rx = false; s_irq = false;
 }
 
-// Bring the radio up. syncWord: 0x2B for Meshtastic, 0x12 (PRIVATE) for MeshCore.
+// Bring the radio up; the caller arms hal() first. syncWord: 0x2B for Meshtastic, 0x12 (PRIVATE) for MeshCore.
 inline bool begin(float freqMHz, float bwKHz, uint8_t sf, uint8_t cr,
                   uint8_t syncWord, int8_t txPower,
                   uint16_t preamble = 16, uint8_t crcMode = 2) {
@@ -73,7 +107,8 @@ inline bool begin(float freqMHz, float bwKHz, uint8_t sf, uint8_t cr,
   evilpins::loadLora(NSS, IRQ, RST, BUSY);   // apply /evil/evilpins.conf override before probe
   Serial.printf("[PLORA] pins NSS=%d IRQ=%d RST=%d BUSY=%d\n", NSS, IRQ, RST, BUSY);
   if (!probe()) return false;
-  s_mod = new (std::nothrow) ::Module(NSS, IRQ, RST, BUSY, SPI);
+  hal().watch(BUSY);
+  s_mod = new (std::nothrow) ::Module(&hal(), NSS, IRQ, RST, BUSY);
   if (!s_mod) return false;
   s_sx = new (std::nothrow) SX1262(s_mod);
   if (!s_sx) { delete s_mod; s_mod = nullptr; return false; }

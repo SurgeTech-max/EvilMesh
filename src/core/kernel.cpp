@@ -2088,7 +2088,7 @@ void Kernel::loop() {
     bool wifiWas = (WiFi.getMode() != WIFI_MODE_NULL);
     if (wifiWas) esp_wifi_stop();
     for (;;) {
-      if (meshservice::running()) delay(20);         // the screen is off, but the receiver needs the CPU (update() pumps it)
+      if (meshservice::on()) delay(20);         // the screen is off, but the receiver needs the CPU (update() pumps it)
       else {
         esp_sleep_enable_timer_wakeup(150000ULL);   // 150 ms slice
         esp_light_sleep_start();

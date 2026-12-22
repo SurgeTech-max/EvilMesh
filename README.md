@@ -1,7 +1,7 @@
 > [!IMPORTANT]
-> **NightSignal.** This fork of Evil-M5Project adds NightSignal 1.3, an always-on Meshtastic messenger for the Cap LoRa-1262
+> **NightSignal.** This fork of Evil-M5Project adds NightSignal 1.3.1, an always-on Meshtastic messenger for the Cap LoRa-1262
 > on the Cardputer-Adv. It starts at power-on and receives, acknowledges and announces messages inside other tools too; it pauses when
-> a tool needs its memory. **Not yet tried on a device.** [what it does, flashing, tests](docs/NIGHTSIGNAL_MODULE.md) · [updating its message core](docs/UPSTREAM.md).
+> a tool needs its memory. **1.3 froze at power-on; 1.3.1 fixes that and is not yet tried on a device.** [what it does, flashing, tests](docs/NIGHTSIGNAL_MODULE.md) · [updating its message core](docs/UPSTREAM.md).
 >
 > **Removed here:** the NFC, IR, Sub-GHz / CC1101 / nRF24 tools, the LoRaWAN sniffer, PoisonMesh and PoisonCore. They need
 > another cap or the same radio. With them went the one unresolved AGPL file: [LICENSES.md](LICENSES.md).

@@ -1,10 +1,10 @@
 # NightSignal, as an Evil module
 
-NightSignal 1.3 for the Cap LoRa-1262 on the Cardputer-Adv: menu **Mesh / Comms → NightSignal**. It speaks Meshtastic on the air,
+NightSignal 1.3.1 for the Cap LoRa-1262 on the Cardputer-Adv: menu **Mesh / Comms → NightSignal**. It speaks Meshtastic on the air,
 unchanged, with stock Meshtastic nodes and with NightSignal and NightGlass.
 
-**Nothing here has been tried on a device.** It builds, and the computer-side tests pass. The radio code (`meshradio.cpp`)
-is covered by no test.
+**1.3 froze a real Cardputer at power-on. 1.3.1 is the fix, and has not been tried on a device yet:** it builds, and the
+computer-side tests pass, now with the radio code and RadioLib on a simulated chip.
 
 ## What it does
 
@@ -43,6 +43,8 @@ It does not listen, and says so with `M:-`, in these cases:
 | The captive portal is on | both have their own slot and may run together, but by the count below only about 16 KB is left, so expect a pause until the portal is stopped |
 | SD on USB was opened | off until a restart: that tool takes the card and the radio's bus for good |
 | It crashed within 20 s of starting | off until the next restart, so that it cannot crash at every power-on |
+| No LoRa cap, or its radio does not get ready | off until a restart. Opened from the menu it tries once more, and shows your messages without a radio |
+| It held up the device (next section) | off until a restart; opening it says why |
 
 Other limits:
 
@@ -51,6 +53,36 @@ Other limits:
 - **No light sleep while it runs:** *Power: Sleep after* still turns the screen off, but the processor stays awake.
 - **The GPS** belongs to the other tool while one is open. The clock runs on; the last position counts for 10 minutes.
 - The ESP32C5 tool no longer looks for a C5 on G5/G6 while NightSignal runs: those pins are the LoRa cap's.
+
+## Starting without holding up the device (1.3.1)
+
+**The fault in 1.3.** The whole start was one call, and the radio library (RadioLib 7.8.1) waits inside it. If the radio's BUSY line
+stays high, each transfer waits 1 second, and the search for the chip repeats that ten times, twice over: **42 seconds** in the
+test, again every 30 seconds. After a send (`SX126x::launchMode`) it waits for BUSY with **no limit at all**. Evil's main loop has no
+watchdog, so the device just stands still. Which of these the real device met is not known: 1.3 wrote its log only later, from the loop.
+
+**Now:**
+
+- **Steps.** At power-on the service only takes its memory. The rest goes one short step a loop, once the menu is there: settings, key,
+  node list, messages, node keys, GPS port, radio, listening. BUSY is looked at once a loop, for 1 second at most. Opening
+  NightSignal by hand goes the same way: the screen shows "starting: …" and Back leaves.
+- **Limits in the radio library.** Every wait in it ends: BUSY high for 100 ms, or 200 ms in one use of the chip (400 for its first
+  set-up). A radio that stops answering later is let go and tried again every 30 seconds, in the same steps.
+- **Budgets.** One step over 0.7 s, the start over 12 s, or later one turn over 4 s: the service is off until a restart.
+- **The guard.** Only a restart ends a wait outside our code (the card's driver, a bus lock). A timer runs while the service has its
+  turn; after 10 s it restarts the device, which then comes up **with the service off** and logs what it was doing. The restart after
+  that tries again. Evil's own watchdog settings are unchanged.
+
+**Where it stopped** is in `/meshtastic/log.txt`, each line written before the thing it names (also on serial, `[NightSignal]`):
+
+    start: power-on, version 1.3.1, … KB free
+    start: GPS port opened
+    start: radio init
+    start: radio up
+    start: listening as node …
+
+or `start: radio off: …`, `not started: …` with the reason. `/evil/crash.log` says nothing about this firmware: only the old Evil 1.5.9
+writes it.
 
 ## Removed from Evil
 
@@ -91,8 +123,8 @@ When the service stops, the radio chip is left in standby. The standalone NightS
 
 | | Evil alone | NightSignal 1.2 | Now | |
 |---|---|---|---|---|
-| App image | 3,979,888 | 4,078,272 | 3,550,672 | 643,632 left in the 4 MB slot |
-| Static RAM | 137,596 | 138,580 | 124,628 | 13,952 bytes less than in 1.2, which go to the heap |
+| App image | 3,979,888 | 4,078,272 | 3,555,536 | 638,768 left in the 4 MB slot |
+| Static RAM | 137,596 | 138,580 | 124,796 | 13,784 bytes less than in 1.2, which go to the heap |
 
 **Free memory at the menu: counted, not measured.** 90 and 59 KB are the figures in Evil's own source comments; the rest is added up
 from the builds and the structures.
@@ -132,7 +164,7 @@ no room for stay in `nodes.txt`. If memory is short, lower `MT_NODES` and `MT_CH
 | `relay_stress` | relaying rules in simulated meshes |
 | `dm_model` | delivery of direct messages |
 | `phone_check` | packets read with Meshtastic's own classes, over the phone protocol without Bluetooth |
-| `module_test` | this module's keys, screens and files, with a second node in place of the radio; and the service with no screen open: receiving, acknowledging, storing, start at power-on, giving way to tools |
+| `module_test` | this module's keys, screens and files, with a second node in place of the radio; and the service with no screen open: receiving, acknowledging, storing, start at power-on, giving way to tools. `boot_test`: the start with the real radio code and RadioLib, on a chip whose BUSY line sticks (at once, half-way, after a send, later), that is silent or slow; a slow card; long files; a wait that never ends. It asserts how long the main loop stands still |
 
 Not brought over: the parts of `crosscheck` for apps left out here, the Bluetooth part of `phone_check`, the `dm_model`
 comparison with versions 1.45.1 and 1.45.2 (needs NightSignal's history), and NightSignal's unit tests, simulator and fuzzer,
@@ -144,21 +176,23 @@ The files are in `out_nightsignal/` (not in git). Hold G0 while plugging in if t
 
 **Everything, erasing the Cardputer's settings and its copy of the key:**
 
-    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/NightSignal-1.3-full-flash.bin
+    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/NightSignal-1.3.1-full-flash.bin
 
 **Keeping them** (the settings area at 0x9000 is not touched):
 
-    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/bootloader.bin 0x8000 out_nightsignal/partitions.bin 0xe000 out_nightsignal/boot_app0.bin 0x10000 out_nightsignal/NightSignal-1.3-app.bin
+    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/bootloader.bin 0x8000 out_nightsignal/partitions.bin 0xe000 out_nightsignal/boot_app0.bin 0x10000 out_nightsignal/NightSignal-1.3.1-app.bin
 
-**M5Launcher:** copy `NightSignal-1.3-app.bin` to the card and install it from there. By its source (main, 22 December 2026)
+**M5Launcher:** copy `NightSignal-1.3.1-app.bin` to the card and install it from there. By its source (main, 22 December 2026)
 the launcher makes a slot of the size needed, and about 6.5 MB is free on 8 MB if no other app is installed. Not tried, and
 older launcher versions may refuse it. Evil's `generic-cardputer` build is no help here: it has the same 4 MB slot and no
 keyboard, so this module would not be listed.
 
 ## First test
 
-1. Card in (with your key on it), LoRa cap **and antenna** on. Switch on and **open nothing**. The top line should show `M:0` within
-   a few seconds of the menu. A red `M:-`: open NightSignal, it says why.
+1. Card in (with your key on it), LoRa cap **and antenna** on. If you set `mesh_service=0`, take it out of `/evil/config/config.txt`
+   (or Settings → *Enable NightSignal background*). Switch on and **open nothing**: **the menu must answer the keys at once**, and the
+   top line should show `M:0` within a few seconds. Then open NightSignal and press `i`: *Radio* says `on`. A red `M:-`, or a restart
+   by itself: the last `start:` and `not started:` lines of `/meshtastic/log.txt` say why.
 2. From a NightSignal or stock Meshtastic node, send this one a **direct message**. Expect a beep, the sender's name in the top line,
    then `M:1`; and "delivered" on the sender.
 3. Open another tool that stays on its screen (File Manager, for example) and send a second one. Expect the beep and "delivered"

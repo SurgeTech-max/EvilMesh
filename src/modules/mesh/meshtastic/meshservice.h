@@ -17,10 +17,12 @@ void toolEnds();
 void gpsHold(bool on);                              // the GPS's serial port is needed by something else
 void blockUntilRestart(const char* why);            // the card or the radio's bus is gone for good
 
-bool openScreen(const char** why);                  // running afterwards, or why not
+bool openScreen(const char** why);                  // running, or on its way up afterwards; or why not
+const char* progress(const char** why);             // while not running(): the step it is at; null: it gave up (*why)
 void closeScreen();                                 // stops only if the background service is switched off
 
 bool running();
+bool on();                                          // running, or on its way up
 int unread();
 bool taskbar(char* out, size_t cap, bool* alert, bool* good);   // false: nothing to show
 const char* banner();                               // "new from ..." for a few seconds, or null
@@ -33,6 +35,7 @@ inline void toolEnds() {}
 inline void gpsHold(bool) {}
 inline void blockUntilRestart(const char*) {}
 inline bool running() { return false; }
+inline bool on() { return false; }
 inline bool taskbar(char*, size_t, bool*, bool*) { return false; }
 inline const char* banner() { return nullptr; }
 #endif

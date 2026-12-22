@@ -58,7 +58,7 @@ class GpsCore {
     started_ = true;
   }
   void end() { if (started_) { ser_.end(); started_ = false; } }
-  void feed() { while (started_ && ser_.available()) gps_.encode(ser_.read()); }
+  void feed() { for (int n = 0; n < 2048 && started_ && ser_.available(); n++) gps_.encode(ser_.read()); }   // (bounded: noise on the pin)
   bool   fix()   { return gps_.location.isValid(); }
   double lat()   { return gps_.location.lat(); }
   double lon()   { return gps_.location.lng(); }

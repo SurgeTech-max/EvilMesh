@@ -15,7 +15,8 @@
 extern uint32_t simMs;
 inline uint32_t millis() { return simMs; }
 inline uint32_t micros() { static uint32_t n; return simMs * 1000u + (++n % 997); }
-inline void delay(uint32_t ms) { simMs += ms; }
+inline void (*simTick)() = nullptr;                 // boot_test.cpp: looks at the clock whenever time passes inside a call
+inline void delay(uint32_t ms) { simMs += ms; if (simTick) simTick(); }
 inline void delayMicroseconds(uint32_t) {}
 template <class T, class L, class H> T constrain(T v, L lo, H hi) { return v < (T)lo ? (T)lo : v > (T)hi ? (T)hi : v; }
 inline float radians(float d) { return d * 0.01745329252f; }
@@ -28,6 +29,7 @@ class String {
  public:
   String(const char* c = "") : s(c) {}
   String(const std::string& c) : s(c) {}
+  explicit String(char c) : s(1, c) {}
   const char* c_str() const { return s.c_str(); }
   size_t length() const { return s.size(); }
   char operator[](size_t i) const { return s[i]; }
@@ -36,13 +38,44 @@ class String {
   String substring(int a, int b) const { return String(s.substr((size_t)a, (size_t)(b - a))); }
   float toFloat() const { return strtof(s.c_str(), nullptr); }
   void trim() {}
+  void reserve(size_t) {}
+  int indexOf(const String& o, int from = 0) const { const size_t p = s.find(o.s, (size_t)from); return p == std::string::npos ? -1 : (int)p; }
+  String& operator+=(char c) { s += c; return *this; }
+  friend String operator+(const String& a, const String& b) { return String(a.s + b.s); }
+  friend String operator+(const String& a, char c) { return String(a.s + c); }
 };
+// the pins (boot_test.cpp has a chip on them)
+class __FlashStringHelper;
+#define DEC 10
+#define HEX 16
+#define HIGH 1
+#define LOW 0
+#define INPUT 1
+#define OUTPUT 3
+#define RISING 1
+#define FALLING 2
+#define IRAM_ATTR
+#define PROGMEM
+#define PGM_P const char*
+#define pgm_read_byte(p) (*(const uint8_t*)(p))
+#define pgm_read_dword(p) (*(const uint32_t*)(p))
+#define digitalPinToInterrupt(p) (p)
+void pinMode(int pin, int mode);
+void digitalWrite(int pin, int level);
+int digitalRead(int pin);
+inline void attachInterrupt(int, void (*)(), int) {}
+inline void detachInterrupt(int) {}
+inline long pulseIn(int, int, unsigned long) { return 0; }
+inline void tone(int, unsigned, unsigned long = 0) {}
+inline void noTone(int) {}
+inline void yield() {}
 
 extern std::string serialLog;
 struct SerialShim {
   void printf(const char* f, ...) __attribute__((format(printf, 2, 3))) {
     char b[512]; va_list a; va_start(a, f); vsnprintf(b, sizeof(b), f, a); va_end(a); serialLog += b;
   }
+  void println() { serialLog += "\n"; }
   void println(const char* s) { serialLog += s; serialLog += "\n"; }
 };
 extern SerialShim Serial;

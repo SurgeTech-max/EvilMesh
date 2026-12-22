@@ -9,12 +9,19 @@
 namespace evil {
 namespace meshnode {
 
+// Up in small steps, so that nothing on the way can hold the main loop: start() takes the memory, then startStep() once a
+// loop until it is not MORE. Until then mesh() is null and there is nothing to save.
 bool start(const char** why);                       // false: nothing is left allocated; *why for the screen
-void stop();                                        // everything saved, everything given back
+enum class Start { MORE, READY };
+Start startStep();                                  // READY: it runs; with or without its radio (meshradio::up())
+const char* stepName();                             // what the next step does
+bool on();                                          // started, or on the way
+void stop();                                        // everything saved (once it ran), everything given back
+void logNow(const char* fmt, ...) __attribute__((format(printf, 1, 2)));   // log.txt and the serial port at once; also without a node
 void poll(bool waitForAck);                         // once a loop; waitForAck: up to 0.25 s for an acknowledgement about to go
 bool haveKey();                                     // a key for private messages exists, here or on the card (may be asked before start)
 void gpsHold(bool on);                              // the GPS's serial port given back, and taken again
-MtMesh* mesh();
+MtMesh* mesh();                                     // null until READY
 
 const MtRadioPlan& plan();
 const char* presetName();

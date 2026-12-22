@@ -44,6 +44,7 @@ static const int KEYS_MAX = 500;                    // lines of keys.txt
 static const int NODES_FILE = 64;                   // nodes in nodes.txt (NightSignal's MT_NODES)
 static const int CHAT_ROOM = 8;                     // texts kept free of the file of older ones: the last 8
 
+struct Seen { uint32_t from, id, hash; };         // a text of the older file (loadChat)
 struct Node {
   uint32_t myNum = 0;
   char longName[40] = "", shortName[5] = "";
@@ -83,6 +84,13 @@ struct Node {
   uint32_t newsMs = 0;
   char note[48] = "";
   bool noteDue = false;
+  // the way up (startStep)
+  uint8_t step = 0;
+  bool ready = false, key = false, fileOpen = false, keysDue = false;
+  fs::File file;                                    // the one being read, over several steps
+  bool fileMore = false;
+  int pass = 0, nSeen = 0;
+  Seen* seen = nullptr;
   // working space, off the stack
   char line[MTS_LINE_MAX + 2];
   MtChat chat;
@@ -90,7 +98,8 @@ struct Node {
 static Node* N = nullptr;
 static MtMesh* M = nullptr;
 
-MtMesh* mesh() { return M; }
+MtMesh* mesh() { return N && N->ready ? M : nullptr; }
+bool on() { return N != nullptr; }
 const MtRadioPlan& plan() { return N->plan; }
 const char* presetName() { return mtPresetName(N->preset); }
 const char* privateNote() { return N->pkiNote; }
@@ -185,6 +194,30 @@ static void logLine(const char* fmt, ...) {
   memcpy(N->log + N->logLen, line, (size_t)n + 1);
   N->logLen += n;
 }
+static fs::File openLog() {
+  fs::File f = storage().open(LOG_PATH, FILE_APPEND);
+  if (f && f.size() > LOG_MAX) {
+    f.close();
+    storage().remove(LOG_OLD);
+    storage().rename(LOG_PATH, LOG_OLD);
+    f = storage().open(LOG_PATH, FILE_APPEND);
+  }
+  return f;
+}
+// Written and closed before the next thing is done: if that never ends, the last line says what it was.
+void logNow(const char* fmt, ...) {
+  char line[160];
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(line, sizeof(line), fmt, ap);
+  va_end(ap);
+  Serial.printf("[NightSignal] %s\n", line);
+  if (!storage().sdOk()) return;
+  fs::File f = openLog();
+  if (!f) return;
+  f.printf("%lu --:--:-- %s\n", (unsigned long)millis(), line);
+  f.close();
+}
 static void logFlush(bool force) {
   if (!N->logLen || !storage().sdOk()) return;
   const uint32_t now = millis();
@@ -195,13 +228,7 @@ static void logFlush(bool force) {
     for (int i = 0; !full && i < MT_TXQ; i++)
       if (M->tx[i].used && M->tx[i].tries < mtmTriesOf(&M->tx[i]) && (int32_t)(M->tx[i].nextMs - now) < 1500) return;
   }
-  fs::File f = storage().open(LOG_PATH, FILE_APPEND);
-  if (f && f.size() > LOG_MAX) {
-    f.close();
-    storage().remove(LOG_OLD);
-    storage().rename(LOG_PATH, LOG_OLD);
-    f = storage().open(LOG_PATH, FILE_APPEND);
-  }
+  fs::File f = openLog();
   if (!f) return;
   f.write((const uint8_t*)N->log, (size_t)N->logLen);
   if (N->logLost) f.printf("%lu (%lu lines did not fit in the buffer)\n", (unsigned long)now, (unsigned long)N->logLost);
@@ -325,6 +352,21 @@ static void eachLine(const char* path, void (*take)(const char* line)) {
   }
   if (f) f.close();
   memset(N->line, 0, sizeof(N->line));              // (channel keys pass through here)
+}
+// The same for a file that may be long, over several steps: true when it is done. Line by line for some ms at a time.
+static const uint32_t READ_MS = 60;
+static bool someLines(const char* path, void (*take)(const char* line)) {
+  if (!N->fileOpen) { N->file = openRead(path); N->fileMore = N->file; N->fileOpen = true; }
+  const uint32_t t0 = millis();
+  while (N->fileMore) {
+    readLine(N->file, N->line, sizeof(N->line), &N->fileMore);
+    if (N->line[0]) take(N->line);
+    if (N->fileMore && millis() - t0 >= READ_MS) return false;
+  }
+  if (N->file) N->file.close();
+  N->file = fs::File();
+  N->fileOpen = false;
+  return true;
 }
 static uint32_t numIn(const char* s, uint32_t lo, uint32_t hi) {   // 0: out of range (then the default)
   const unsigned long v = strtoul(s, nullptr, 10);
@@ -523,27 +565,24 @@ static bool keyStoreLookup(void*, uint32_t num, uint8_t key[32], uint8_t* ch) {
   if (f) f.close();
   return found;
 }
-static void loadPeerKeys() {                        // first those of the nodes listed, then the rest while there is room
-  mtmSetKeyStore(M, keyStoreLookup, nullptr);
-  fs::File f = openRead(KEYS_PATH);
-  N->keyLines = 0;
-  for (int pass = 0; f && pass < 2; pass++) {
-    f.seek(0);
-    bool more = true;
-    while (more && (pass == 0 || M->nNodes < MT_NODES)) {
-      char line[100];
-      uint32_t num;
-      uint8_t ch, key[32];
-      readLine(f, line, sizeof(line), &more);
-      if (pass == 0 && line[0]) N->keyLines++;
-      if (!keyLine(line, &num, &ch, key)) continue;
-      const MtNodeRec* had = mtmNode(M, num);
-      if ((pass == 0 && !had) || (had && had->keyKept) || !mtmNodeKey(M, num, key, ch, millis(), false)) continue;
-      for (int i = 0; i < M->nNodes; i++) if (M->nodes[i].num == num) M->nodes[i].keyKept = true;
-    }
-  }
-  if (f) f.close();
+// First those of the nodes listed, then the rest while there is room: the file twice, over several steps (true: done).
+static void peerKeyLine(const char* l) {
+  uint32_t num;
+  uint8_t ch, key[32];
+  if (N->pass == 0) N->keyLines++;
+  else if (M->nNodes >= MT_NODES) { N->fileMore = false; return; }
+  if (!keyLine(l, &num, &ch, key)) return;
+  const MtNodeRec* had = mtmNode(M, num);
+  if ((N->pass == 0 && !had) || (had && had->keyKept) || !mtmNodeKey(M, num, key, ch, millis(), false)) return;
+  for (int i = 0; i < M->nNodes; i++) if (M->nodes[i].num == num) M->nodes[i].keyKept = true;
+}
+static bool loadPeerKeys() {
+  if (N->pass == 0 && !N->fileOpen) { mtmSetKeyStore(M, keyStoreLookup, nullptr); N->keyLines = 0; }
+  if (!someLines(KEYS_PATH, peerKeyLine)) return false;
+  if (N->pass++ == 0) return false;
+  N->pass = 0;
   N->keysSaved = M->keysLearned;
+  return true;
 }
 static int keyText(const MtNodeRec* r, char* line, size_t cap) {
   int n = snprintf(line, cap, "%08lx %d ", (unsigned long)r->num, r->ch);
@@ -667,54 +706,47 @@ static void keepTexts(int upto) {
 // Called before anything that may add a text: the oldest one is about to be pushed out.
 static void makeRoom() { if (M->nChat == MT_CHAT && !M->chat[0].kept) keepTexts(M->nChat - CHAT_ROOM); }
 
-struct Seen { uint32_t from, id, hash; };
 static uint32_t textHash(const char* s) { return mtDjb2(s); }
 static int fileRead(void* ctx, uint32_t off, uint8_t* buf, int n) {
   fs::File* f = (fs::File*)ctx;
   return f->seek(off) ? (int)f->read(buf, (size_t)n) : -1;
 }
-static void loadChat() {
-  // the last texts of the older file, to know which of chat.txt's are in it already
+// The last texts of the older file, to know which of chat.txt's are in it already.
+static void loadSeen() {
   static const int SEEN = 40;
-  Seen* seen = (Seen*)malloc(sizeof(Seen) * SEEN);
-  int ns = 0;
+  N->seen = (Seen*)malloc(sizeof(Seen) * SEEN);
+  N->nSeen = 0;
   fs::File f = openRead(CHAT_OLD_PATH);
-  if (f && seen) {
+  if (f && N->seen) {
     Older* o = (Older*)malloc(sizeof(Older));
     const OlderFile file = {(uint32_t)f.size(), fileRead, nullptr, &f};
     f.seek(o ? olderTailStart(o, &file, SEEN) : file.size);
     free(o);
     bool more = true;
-    while (more && ns < SEEN) {
+    while (more && N->nSeen < SEEN) {
       readLine(f, N->line, sizeof(N->line), &more);
-      if (mtsChatParse(N->line, &N->chat)) seen[ns++] = {N->chat.from, N->chat.id, textHash(N->chat.text)};
+      if (mtsChatParse(N->line, &N->chat)) N->seen[N->nSeen++] = {N->chat.from, N->chat.id, textHash(N->chat.text)};
     }
   }
   if (f) f.close();
-  f = openRead(CHAT_PATH);
-  bool more = f;
-  while (more) {
-    readLine(f, N->line, sizeof(N->line), &more);
-    char kind;
-    uint32_t a, b;
-    uint8_t cn;
-    if (!N->line[0]) continue;
-    if (mtsChatParse(N->line, &N->chat)) {
-      N->chat.kept = false;
-      for (int i = 0; i < ns; i++) N->chat.kept |= seen[i].from == N->chat.from && seen[i].id == N->chat.id && seen[i].hash == textHash(N->chat.text);
-      makeRoom();                                   // (NightSignal may have left more than 16 in the file)
-      mtmRestoreChat(M, &N->chat);
-    } else if (mtsChParse(N->line, &kind, &a, &b, &cn) && kind == 'Y') {
-      for (int i = M->nChat - 1; i >= 0; i--) if (M->chat[i].from == a && M->chat[i].id == b) { M->chat[i].ch = cn; break; }
-    } else {
-      uint8_t raw[MT_DATA_PAYLOAD_MAX];
-      int rl = 0;
-      if (!mtsChatRawParse(N->line, &a, &b, raw, sizeof(raw), &rl)) continue;
-      for (int i = M->nChat - 1; i >= 0; i--) if (M->chat[i].from == a && M->chat[i].id == b) { mtmChatRaw(M, &M->chat[i], raw, rl); break; }
-    }
+}
+static void chatLine(const char* l) {
+  char kind;
+  uint32_t a, b;
+  uint8_t cn;
+  if (mtsChatParse(l, &N->chat)) {
+    N->chat.kept = false;
+    for (int i = 0; i < N->nSeen; i++) N->chat.kept |= N->seen[i].from == N->chat.from && N->seen[i].id == N->chat.id && N->seen[i].hash == textHash(N->chat.text);
+    makeRoom();                                     // (NightSignal may have left more than 16 in the file)
+    mtmRestoreChat(M, &N->chat);
+  } else if (mtsChParse(l, &kind, &a, &b, &cn) && kind == 'Y') {
+    for (int i = M->nChat - 1; i >= 0; i--) if (M->chat[i].from == a && M->chat[i].id == b) { M->chat[i].ch = cn; break; }
+  } else {
+    uint8_t raw[MT_DATA_PAYLOAD_MAX];
+    int rl = 0;
+    if (!mtsChatRawParse(l, &a, &b, raw, sizeof(raw), &rl)) return;
+    for (int i = M->nChat - 1; i >= 0; i--) if (M->chat[i].from == a && M->chat[i].id == b) { mtmChatRaw(M, &M->chat[i], raw, rl); break; }
   }
-  if (f) f.close();
-  free(seen);
 }
 
 static bool saveNodes() {
@@ -805,8 +837,9 @@ bool takeNews(News* out) {                          // after the acknowledgement
 
 // NightSignal's loop for the radio (src/meshapp.cpp, poll), without its own Mesh.
 static void radioLoop(bool waitForAck) {
-  if (!meshradio::up()) {                           // tried again every 30 s
-    if (millis() - N->radioTryMs >= 30000) startRadio();
+  if (!meshradio::up()) {                           // tried again every 30 s, a step a loop
+    if (meshradio::bringing()) meshradio::bring();
+    else if (millis() - N->radioTryMs >= 30000) startRadio();
     if (!meshradio::up()) return;
   }
   for (int guard = 0; guard < 4; guard++) {
@@ -824,13 +857,13 @@ static void radioLoop(bool waitForAck) {
     if (w > 0 && w <= 250) delay((uint32_t)w);
   }
   const uint32_t now = millis();
-  if (meshradio::busy()) return;
+  if (meshradio::busy() || !meshradio::up()) return;   // (it may have been let go just now: meshradio.cpp, lost)
   const bool gap = N->sentAny && now - N->lastSendMs < MT_GAP_MS && !mtmAckDue(M, now);   // 2.5 s between two packets, not before an ack
   const bool due = !gap && meshradio::dutyAllows(255, false) && mtmTxDue(M, now);
   N->lbt.maxMs = N->preset == MT_PRESET_LONG_FAST ? 0 : mtFrameAirMs(255, N->plan.sf, N->plan.bwKhz, N->plan.cr) + 300;
   N->lbt.backoffMs = due ? 1 + (esp_random() % 8u) * mtSlotMs(N->plan.sf, N->plan.bwKhz) : 0;
   const bool hold = mlLbtHold(&N->lbt, due, due && meshradio::channelBusy(!mlLbtBacking(&N->lbt, now)), now);
-  if (gap || hold || !meshradio::dutyAllows(255, false)) return;
+  if (gap || hold || !meshradio::up() || !meshradio::dutyAllows(255, false)) return;
   M->quiet = meshradio::dutyLimited() && !meshradio::dutyAllows(60, true);   // half the hour's share used: only what was asked for
   const int len = mtmNextTx(M, now, unixNow(), N->frame, sizeof(N->frame));   // (also when nothing is due: its bookkeeping)
   logEvents();                                      // now: a frame's timing is the next send's
@@ -883,54 +916,101 @@ bool start(const char** why) {
     N = nullptr;
     return false;
   }
+  memset((void*)M, 0, sizeof(*M));                  // (stop() may come before the first step fills it)
   N->myNum = ownNum();
   mtShortName(N->myNum, N->shortName);
   snprintf(N->longName, sizeof(N->longName), "NightGlass %s", N->shortName);   // (NightSignal's default: the same node, the same name)
-  mtsAppDefaults(&N->app);
-  mtmInit(M, N->myNum, N->longName, N->shortName, millis(), esp_random());
-  eachLine(CONF_PATH, confLine);
-  loadChannels();
-  eachLine(APP_PATH, [](const char* l) { mtsAppLine(l, &N->app); });
-  snprintf(M->me.longName, sizeof(M->me.longName), "%s", N->longName);
-  snprintf(M->me.shortName, sizeof(M->me.shortName), "%s", N->shortName);
-  if (N->hops) M->hops = N->hops;
-  if (N->niSecs) M->nodeinfoEveryMs = N->niSecs * 1000u;
-  if (N->posSecs) M->posEveryMs = N->posSecs * 1000u;
-  M->okToMqtt = N->okToMqtt;
-  M->app = N->app;
-  M->me.unmsg = N->app.unmessageable;
-  mtmShareFix(M, N->sharePos, millis());
-  makePlan();
-  logLine("=== " NS_NAME " " NS_VERSION " on, node !%08lx, hop limit %u, %s %s", (unsigned long)N->myNum, (unsigned)M->hops, mtRegion(N->region)->name, presetName());
-  uint8_t priv[32];
-  const bool key = ownKey(priv);
-  if (key) applyKey(priv, "kept");
-  memset(priv, 0, sizeof(priv));
-  eachLine(NODES_PATH, nodeLine);
-  loadChat();
-  if (key) loadPeerKeys();
-  N->storeSaved = M->storeGen;
-  N->storeSaveMs = N->keysSaveMs = N->cardQuietMs = millis();
-  feedReadings();
-  mtmTeleSend(M, N->teleDev, N->teleEnv, (N->teleMin ? N->teleMin : 60) * 60u, millis());
-  mtmSetRelay(M, N->relay);
-  if (!mtmSetSigning(M, N->sign)) Serial.printf("[NightSignal] signing left off: not enough memory (%u bytes needed)\n", (unsigned)ed25519WorkBytes());
-  N->gps.begin();
-  startRadio();
-  Serial.printf("[NightSignal] on as node !%08lx, %s %s, %d channels, %d nodes and %d messages from the card\n", (unsigned long)N->myNum,
-                mtRegion(N->region)->name, presetName(), mtChCount(&M->chans), M->nNodes, M->nChat);
   return true;
+}
+
+enum { S_CONF, S_KEY, S_NODES, S_OLDER, S_CHAT, S_KEYS, S_GPS, S_RADIO, S_RADIO_UP, S_LISTEN, S_COUNT };
+const char* stepName() {
+  static const char* const NAMES[S_COUNT] = {"settings", "own key", "node list", "older messages", "messages", "node keys", "GPS port", "radio init", "radio init", "listening"};
+  return N && N->step < S_COUNT ? NAMES[N->step] : "running";
+}
+Start startStep() {
+  switch (N->step) {
+    case S_CONF:
+      mtsAppDefaults(&N->app);
+      mtmInit(M, N->myNum, N->longName, N->shortName, millis(), esp_random());
+      eachLine(CONF_PATH, confLine);
+      loadChannels();
+      eachLine(APP_PATH, [](const char* l) { mtsAppLine(l, &N->app); });
+      snprintf(M->me.longName, sizeof(M->me.longName), "%s", N->longName);
+      snprintf(M->me.shortName, sizeof(M->me.shortName), "%s", N->shortName);
+      if (N->hops) M->hops = N->hops;
+      if (N->niSecs) M->nodeinfoEveryMs = N->niSecs * 1000u;
+      if (N->posSecs) M->posEveryMs = N->posSecs * 1000u;
+      M->okToMqtt = N->okToMqtt;
+      M->app = N->app;
+      M->me.unmsg = N->app.unmessageable;
+      mtmShareFix(M, N->sharePos, millis());
+      makePlan();
+      logLine("=== " NS_NAME " " NS_VERSION " on, node !%08lx, hop limit %u, %s %s", (unsigned long)N->myNum, (unsigned)M->hops, mtRegion(N->region)->name, presetName());
+      break;
+    case S_KEY: {
+      uint8_t priv[32];
+      N->key = ownKey(priv);
+      if (N->key) applyKey(priv, "kept");
+      memset(priv, 0, sizeof(priv));
+      break;
+    }
+    case S_NODES: if (!someLines(NODES_PATH, nodeLine)) return Start::MORE; break;
+    case S_OLDER: loadSeen(); break;
+    case S_CHAT:
+      if (!someLines(CHAT_PATH, chatLine)) return Start::MORE;
+      free(N->seen);
+      N->seen = nullptr;
+      break;
+    case S_KEYS: if (N->key && !loadPeerKeys()) return Start::MORE; break;
+    case S_GPS:
+      logNow("start: GPS port %s", N->gpsHeld ? "left to another tool" : "opened");
+      if (!N->gpsHeld) N->gps.begin();
+      break;
+    case S_RADIO:
+      logNow("start: radio init");
+      startRadio();
+      break;
+    case S_RADIO_UP: {
+      const meshradio::Bring b = meshradio::bring();
+      if (b == meshradio::Bring::MORE) return Start::MORE;
+      if (b == meshradio::Bring::UP) logNow("start: radio up");
+      else logNow("start: radio off: %s", meshradio::why());
+      break;
+    }
+    case S_LISTEN: {
+      const uint32_t now = millis();
+      N->storeSaved = M->storeGen;
+      N->storeSaveMs = N->keysSaveMs = N->cardQuietMs = now;
+      feedReadings();
+      mtmTeleSend(M, N->teleDev, N->teleEnv, (N->teleMin ? N->teleMin : 60) * 60u, now);
+      mtmSetRelay(M, N->relay);
+      if (!mtmSetSigning(M, N->sign)) Serial.printf("[NightSignal] signing left off: not enough memory (%u bytes needed)\n", (unsigned)ed25519WorkBytes());
+      N->ready = true;
+      N->step++;
+      logNow("start: %s as node !%08lx, %s %s, %d channels, %d nodes and %d messages from the card", meshradio::up() ? "listening" : "on without a radio",
+             (unsigned long)N->myNum, mtRegion(N->region)->name, presetName(), mtChCount(&M->chans), M->nNodes, M->nChat);
+      return Start::READY;
+    }
+    default: return Start::READY;
+  }
+  N->step++;
+  return Start::MORE;
 }
 
 void stop() {
   if (!N) return;
   meshradio::end();                                 // first: nothing is sent while the card is written
-  if (M->keysLearned != N->keysSaved) savePeerKeys();
-  if (M->storeGen != N->storeSaved) saveStore();
-  logEvents();
-  logTiming();
-  logLine(NS_NAME " off");
-  logFlush(true);
+  if (N->ready) {                                   // (a node still on its way up has read only part of its files: it writes none)
+    if (M->keysLearned != N->keysSaved) savePeerKeys();
+    if (M->storeGen != N->storeSaved) saveStore();
+    logEvents();
+    logTiming();
+    logLine(NS_NAME " off");
+    logFlush(true);
+  }
+  if (N->file) N->file.close();
+  free(N->seen);
   N->gps.end();
   mtmSetSigning(M, false);
   memset(M->priv, 0, sizeof(M->priv));
@@ -945,7 +1025,7 @@ void stop() {
 void gpsHold(bool on) {
   if (!N || N->gpsHeld == on) return;
   N->gpsHeld = on;
-  if (on) N->gps.end(); else N->gps.begin();
+  if (on) N->gps.end(); else if (N->ready) N->gps.begin();   // (on the way up: its step looks at gpsHeld)
 }
 
 void poll(bool waitForAck) {
@@ -972,6 +1052,7 @@ void poll(bool waitForAck) {
     for (int i = 0; i < M->nChat - CHAT_ROOM; i++) due += !M->chat[i].kept;
     if (due >= 4) { N->oldMs = now; keepTexts(M->nChat - CHAT_ROOM); saveChat(); }
   }
+  if (N->keysDue) N->keysDue = !loadPeerKeys();
   if (N->keyPending && ((meshradio::up() && !meshradio::busy()) || now - N->keyPendingMs >= 10000)) {   // the first key
     N->keyPending = false;
     uint8_t priv[32];
@@ -980,7 +1061,7 @@ void poll(bool waitForAck) {
     bool kept = nv.begin("ngmt", false);
     if (kept) { kept = nv.putBytes("priv", priv, 32) == 32; nv.end(); }
     kept = writeKeyFile(priv) || kept;
-    if (kept) { applyKey(priv, "made"); loadPeerKeys(); }
+    if (kept) { applyKey(priv, "made"); N->keysDue = true; }
     else snprintf(N->pkiNote, sizeof(N->pkiNote), "off: key not saved");
     memset(priv, 0, sizeof(priv));
   }
