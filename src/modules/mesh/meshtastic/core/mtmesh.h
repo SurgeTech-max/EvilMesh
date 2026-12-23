@@ -142,6 +142,19 @@ enum MtAskWhy : uint8_t { MT_ASK_DIRECT = 1, MT_ASK_OPENED, MT_ASK_WRITTEN };
 #ifndef MT_ACK_RELAYED_TRIES
 #define MT_ACK_RELAYED_TRIES 2
 #endif
+// (1.47.1) A relay passes a packet on again only when it hears the writer itself: a try under the same packet id ends at the
+// second relay (tools/mt_bench/run.sh chain_text_lost; docs/DECISIONS-1.47.md). So:
+// - an acknowledgement that goes again gets a new packet id each time (nobody is shown one, so this suits any node);
+// - a private text goes again under a new id from try MT_DM_AGAIN_FROM on, with the text's own id inside the lock
+//   (MtData.again): only to a node known to understand that (MtNodeRec.again: it said so in its name card, in a private
+//   text or in an acknowledgement since this device was switched on). It files the text under its own id, shows it
+//   once and confirms that id. To any other node (stock, NightGlass 1.47 and before) the id stays: a new one would be
+//   shown there as a second text.
+#ifndef MT_DM_AGAIN_FROM
+#define MT_DM_AGAIN_FROM 2
+#endif
+static const int MT_AGAIN_FROM = MT_DM_AGAIN_FROM;
+static const int MT_DM_KEPT = 16;                     // direct texts remembered apart from MT_SEEN (a busy channel empties that)
 static const int MT_LATE_TRIES = MT_DM_LATE_TRIES;
 static const uint32_t MT_LATE_MS[] = {MT_DM_LATE_MS};
 static_assert(sizeof(MT_LATE_MS) / sizeof(MT_LATE_MS[0]) >= (unsigned)MT_LATE_TRIES, "a wait for each late try");
@@ -270,7 +283,9 @@ struct MtNodeRec {
     bool restored;                                    // (1.41) from the card (heard before a restart): listed, not heard yet
     MtNodeTele tele;                                  // (1.43)
     uint8_t nextHop;                                  // (1.44) the relay (its last byte) a direct message to it goes through; RAM only
-    bool keyKept;                                     // (1.46.1) its key is in the card's store already; RAM only
+    bool keyKept : 1;                                    // (1.46.1) its key is in the card's store already; RAM only
+    bool again : 1;                                   // (1.47.1) knows a text sent again under a new id; RAM only (in one byte
+                                                      //   with keyKept: a byte more would take 4 for each of 40 nodes)
     bool keyClash;                                    // (1.45.2) a name card with another key was heard for it; RAM only
     char rawShort[5], rawLong[40];                    // (1.46) its names as they came, for the app; empty: the same
     uint8_t flags;                                    // (1.46) MT_NF_*: set from the phone app, kept on the card
@@ -323,6 +338,9 @@ struct MtChat {
     bool unread;                                      // (1.47) not yet shown on this device's screen (RAM only)
     bool bell;                                        // (1.46) with a bell, or an alert: rings louder (RAM only)
     bool kept;                                        // (NightSignal 1.1) it is in the file of older texts; RAM only
+    // (1.47.1) what became of this device's text and the phone app has not been told (it was away, or never read it): RAM only
+    uint8_t owed, owedErr;                            // MTC_HEARD, MTC_DELIVERED, MTC_FAILED (with the error); 0: nothing
+    uint32_t owedId;                                  // the id the app knows the text by
 };
 
 // A packet as the phone sees it (FromRadio.packet).
@@ -346,12 +364,14 @@ struct MtPhonePacket {
 struct MtDone {
     bool used;
     uint32_t id, appId, to, ms;                       // ms: its last try
+    uint32_t airId;                                   // (1.47.1) the packet id of its last try, when that was a new one
     uint8_t state;                                    // MTC_HEARD (relayed), MTC_FAILED, MTC_DELIVERED
     bool fromPhone, pki;
 };
 
 struct MtTx {
     bool used;
+    bool marked;                                      // (1.47.1) the last try carried MtData.mark
     uint32_t to, id;
     bool wantAck, fromPhone;
     uint8_t hopLimit;
@@ -368,6 +388,7 @@ struct MtTx {
     bool hurry;                                       // (1.46) an acknowledgement asked for again: as urgent as its first try
     bool heard;                                       // (1.45.3) a copy heard passed on by a relay (shown "relayed")
     uint16_t jitter;                                  // (1.45.3) this try's random part (ms), also on the wait after a copy
+    uint32_t airId, airId2;                           // (1.47.1) the packet ids of the last try and the one before, when not id
     int chat;                                         // the conversation line it belongs to, -1 none
     MtData d;
 };
@@ -460,6 +481,11 @@ struct MtMesh {
     int unread;
     struct { uint32_t from, id; } seen[MT_SEEN];
     int seenAt;
+    uint32_t dmKept[MT_DM_KEPT];                      // (1.47.1) sender and id folded into one number (dmKey)
+    uint8_t dmKeptAt;
+    bool rxMark;                                      // (1.47.1) the private text being handled carries the mark
+    bool sealMark;                                    // (1.47.1) for the frame being sealed: the mark, and the text's id when it goes
+    uint32_t sealAgain;                               //   under a new one
     MtTx tx[MT_TXQ];
     uint32_t appIds[MT_APP_IDS];                      // (1.46) the app's last packets, so that one sent twice goes once
     uint8_t appIdAt;
@@ -627,6 +653,7 @@ inline int mtmTriesOf(const MtTx* t) { return t->to == MT_BROADCAST || t->d.port
 inline bool mtmTxLate(const MtTx* t) { return t->used && t->wantAck && t->to != MT_BROADCAST && t->d.portnum != MT_PORT_ROUTING && t->tries >= MT_TRIES; }
 int mtmTxRoom(const MtMesh* m);       // (1.46.1) places a new text could have: the free ones and those of texts in their late tries
 uint32_t mtmAckDelayMs(MtMesh* m, uint32_t nowMs);
+bool mtmTxSoon(const MtMesh* m, uint32_t nowMs, uint32_t withinMs);   // (1.47.1) a text's next try (late ones too) or an acknowledgement is due within that time
 // (1.45.2) A notice for the phone app (a ClientNotification: both apps show it as an alert), about packet replyId (0 none).
 // (1.46) The nodes heard directly, for the app (reqId: it asked). False: none, or switched off.
 bool mtmTextWaits(const MtMesh* m, bool quickOnly = false);   // (1.46.1) quickOnly: not those in their late tries                    // a text of this device is not through yet
@@ -696,6 +723,9 @@ void mtmPhonePush(MtMesh* m, const MtPhonePacket* p);
 // queue while there is room; as a Meshtastic radio does, so the app's channel shows what the Cardputer shows.
 void mtmPhoneHas(MtMesh* m, uint32_t from, uint32_t id, bool has);   // (1.46) handed over / not read after all
 int mtmPhoneBacklog(const MtMesh* m);
+// (1.47.1) What a routing packet for the app says about one of this device's texts (MtChatState; 0: nothing), and owing it.
+uint8_t mtmPhoneSays(const MtMesh* m, const MtPhonePacket* p);
+void mtmPhoneOwe(MtMesh* m, uint32_t appId, uint8_t state);
 void mtmChatRaw(MtMesh* m, MtChat* c, const uint8_t* b, int n);         // (1.46) keeps a text's own bytes when text is not the same
 void mtmPhoneFill(MtMesh* m);
 // A routing answer for the phone about one of its packets (Routing.error_reason; 0 = delivered).

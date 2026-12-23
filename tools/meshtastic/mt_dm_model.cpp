@@ -268,6 +268,13 @@ static void runOne(int seed, Run* r) {
 #endif
                 uint8_t f[MT_FRAME_MAX];
                 const int n = mtmNextTx(&mesh[i], now, UNIX, f, sizeof f);
+#ifdef MT_DM_AGAIN_FROM                                      // (1.47.1) a later try has a packet id of its own: the same text
+                if (n > 0)
+                    for (const auto& x : mesh[i].tx) {
+                        auto it = x.used && x.airId && x.airId == rd32(f + 8) ? textOf.find(std::make_pair(i, x.id)) : textOf.end();
+                        if (it != textOf.end()) { const auto which = it->second; textOf[std::make_pair(i, x.airId)] = which; }
+                    }
+#endif
                 if (n > 0) startTx(i, std::vector<uint8_t>(f, f + n), now, r, true);
             } else {
                 for (size_t q = 0; q < relayQ[i].size(); q++)

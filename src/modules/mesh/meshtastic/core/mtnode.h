@@ -39,12 +39,17 @@ struct MtData {
     bool wantResponse;
     uint32_t dest, source, requestId, replyId, emoji;
     bool hasBitfield;
+    bool mark;                                       // (1.47.1) see again
     uint32_t bitfield;
     // (1.45) Data.xeddsa_signature (field 10, Meshtastic 2.8): 64 bytes when signed; another length (or -1, not a
     // byte string) is malformed. Written only when sigLen is 64.
     int sigLen;
     uint8_t sig[64];
+    // (1.47.1) NightGlass's own mark (field MT_AGAIN_FIELD, which others skip): only inside private texts. again 0: "a text
+    // sent again under a new packet id is known here"; else the id of the text this packet is another try of.
+    uint32_t again;
 };
+static const int MT_AGAIN_FIELD = 1471;              // in Data, and with the value 1 in User and in Routing
 int mtDataEncode(const MtData* d, uint8_t* out, int cap);       // bytes written, 0 if it does not fit
 bool mtDataDecode(const uint8_t* in, int len, MtData* d);
 
@@ -65,6 +70,7 @@ struct MtUser {
     uint32_t hwModel;
     uint32_t role;
     bool licensed;
+    bool again;                                      // (1.47.1) MT_AGAIN_FIELD: this node knows a text sent again (MtData.mark)
     bool hasUnmsg, unmsg;                            // (1.46) is_unmessagable: "do not write to me" (hasUnmsg: given)
     uint8_t publicKey[32];
     int publicKeyLen;

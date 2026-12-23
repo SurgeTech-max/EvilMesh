@@ -10,7 +10,15 @@ Fixes flow **NightGlass → NightSignal → here**. Fix the core in NightSignal,
 | This port's own file among them | `core/scratch.h`, `core/scratch.cpp` |
 | The adapter, written for Evil | `meshnode.*` (keys, files, loop), `meshradio.*` (radio), `meshtastic.*` (screens), `meshservice.*` (the background service) |
 
-The first commit is `569a8ac` (NightSignal 1.2: NightGlass 1.46.1's delivery and 1.47's list of conversations).
+| Taken | NightSignal commit | What came with it | In |
+|---|---|---|---|
+| first | `569a8ac`, 1.2 | NightGlass 1.46.1's delivery and 1.47's list of conversations | the first version here |
+| 22 December 2026 | **`62d2212`, 1.2.1** | NightGlass 1.47.1 (`a9b9e8a`): private texts and their confirmations get past a second relay | 1.3.3 |
+
+**What 1.2.1 needed here.** `core.patch` fitted as it was; no new `MT_WORK`; the node's block grew by 272 bytes, to 29,000 (`NODE_BLOCK` in
+`meshservice.cpp` must stay above it). In the adapter: `cardHold` in `meshnode.cpp` (nothing goes to the card by itself in the second before
+a try), the new packet id in the log, and in `meshservice.cpp` the nodes that know the new tries are remembered over a pause. Not
+taken: the phone app's part (no Bluetooth here), and the waiting of NightSignal's own other logs.
 
 ## Steps
 
@@ -26,7 +34,8 @@ The first commit is `569a8ac` (NightSignal 1.2: NightGlass 1.46.1's delivery and
 4. Re-check the hooks (below).
 5. Take over changed tests by hand: here they have other paths, no Bluetooth part, and `scratch.cpp` in their file lists.
 6. `tools/meshtastic/run_all.sh mutate`: every test must pass. `module_test` runs the adapter against the new core.
-7. `tools/build.sh cardputer`. **The app `.bin` must be 4,194,304 bytes or less:** the build does not check this.
+   Then `tools/check_all.sh linux`.
+7. `tools/build.sh cardputer`. A turn of the node must still fit in `STACK_SPARE` (`meshservice.cpp`; module docs, "Stack"). **The app `.bin` must be 4,194,304 bytes or less:** the build does not check this.
 8. Change `NS_VERSION` in `meshtastic.h`, commit, and test on a device.
 
 ## Updating Evil itself
@@ -51,6 +60,8 @@ For each file `news` lists on the left, compare its change with the place on the
 | NightSignal | Here | Look for |
 |---|---|---|
 | `mtmesh.h` | `meshnode.cpp`, `startStep()` and `poll()` | new fields or calls NightSignal sets at the start or in its loop |
+| `mtmesh.h`, "RAM only" | `meshservice.cpp`, `stopNode` and `started` | what the core keeps in memory only is lost at every pause here, not just at power-off |
+| `src/mtapp.cpp`, `cardHold` | `meshnode.cpp`, `cardHold` | when the card may be written |
 | `src/mtapp.cpp`, files | `meshnode.cpp`: `confLine`, `ownKey`, `savePeerKeys`, `saveNodes`, `chatLine` | new lines or files on the card. The formats must stay the same: the card is shared |
 | `src/mtapp.cpp`, screens | `meshtastic.cpp` | new message states or reasons (`MTC_`, `MTW_`) |
 | `src/mtapp.cpp`, `logEvents` | `meshnode.cpp`, `logEvents` | new `MtEvent` kinds |

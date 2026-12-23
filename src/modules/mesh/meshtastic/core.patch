@@ -5,7 +5,7 @@
  #include "mtmqtt.h"
  #include "mtmesh.h"
  
-@@ -1003,8 +1004,8 @@
+@@ -1051,8 +1052,8 @@
  }
  // (1.46) What `d` takes in a frame as seal() sends it, flags field and all (too large to encode: more than any frame).
  static int dataSize(const MtData* d) {
@@ -16,7 +16,7 @@
      x = *d;
      x.hasBitfield = true;
      x.bitfield |= 1u;
-@@ -1111,7 +1112,7 @@
+@@ -1160,7 +1161,7 @@
  static int seal(MtMesh* m, uint32_t to, uint32_t id, bool wantAck, uint8_t hops, const MtData* d0, uint8_t* frame, int cap,
                  uint8_t ch = 0, bool pki = false, uint32_t nowMs = 0) {
      // (1.41) As a Meshtastic node sends everything: the bitfield present, "OK to MQTT" (bit 0) as set (off to start with)
@@ -25,7 +25,7 @@
      dd = *d0;
      dd.hasBitfield = true;
      // bit 0 "OK to MQTT" as set, bit 1 "wants a response" as Meshtastic's router sets them (Router.cpp, 2.8.3)
-@@ -1546,7 +1547,7 @@
+@@ -1602,7 +1603,7 @@
  }
  bool mtmPhoneNeighbours(MtMesh* m, uint32_t nowMs, uint32_t unixNow, uint32_t reqId) {
      if (!m->app.neigh) return false;
@@ -34,7 +34,7 @@
      memset(&p, 0, sizeof(p));
      p.d.len = neighEncode(m, nowMs, p.d.payload, sizeof(p.d.payload));
      if (p.d.len <= 0) return false;
-@@ -1926,8 +1927,8 @@
+@@ -1996,8 +1997,8 @@
  static void ackTo(MtMesh* m, uint32_t to, uint32_t requestId, uint32_t nowMs, uint8_t ch, uint32_t err, uint8_t hops, bool again) {
      if (m->mqttIn) {                                         // (1.46) it came from the MQTT server: acknowledged the way it
          if (err) return;                                     // came (if uplink is on), never over the air
@@ -45,7 +45,7 @@
          memset(&d, 0, sizeof(d));
          d.portnum = MT_PORT_ROUTING;
          d.requestId = requestId;
-@@ -2068,7 +2069,7 @@
+@@ -2139,7 +2140,7 @@
      if (d->sigLen == 0) return true;                         // not signed: taken (2.8's Balanced)
      if (d->sigLen != MT_SIG_SIZE) { m->sigBad++; return false; }   // damaged
      const MtNodeRec* r = nodeFind(m, a->from);
@@ -54,7 +54,7 @@
      const bool card = d->portnum == MT_PORT_NODEINFO;
      const bool cardKey = card && mtUserDecode(d->payload, d->len, &u) && u.publicKeyLen == 32;
      const uint8_t* key = r && r->hasKey ? r->key : nullptr;
-@@ -2121,8 +2122,8 @@
+@@ -2192,8 +2193,8 @@
  // Meshtastic's relays add theirs (towards the target, or on the way back when it answers one). The new frame's length, 0:
  // passed on as it is.
  static int traceHop(MtMesh* m, const MtAir* a, const MtData* d, uint8_t ch, float snr, uint8_t* out, int cap) {
@@ -65,9 +65,9 @@
      MtRoute rt;
      if (!mtRouteDecode(d->payload, d->len, &rt)) return 0;
      mtRouteStep(&rt, d->requestId == 0, hopsAway(a, d->hasBitfield), snr, m->myNum);
-@@ -2134,8 +2135,8 @@
- }
+@@ -2206,8 +2207,8 @@
  
+ static uint32_t dmKey(uint32_t from, uint32_t id) { const uint32_t k = from * 2654435761u ^ id; return k ? k : 1; }
  MtRx mtmOnFrame(MtMesh* m, const uint8_t* f, int n, int rssi, float snr, uint32_t nowMs, uint32_t unixNow) {
 -    static MtAir a;                                          // (kept off the stack: about 260 bytes)
 -    static uint8_t plain[MT_FRAME_MAX];
@@ -75,8 +75,8 @@
 +    MT_WORK(uint8_t[MT_FRAME_MAX], plain);
      MtData d;
      bool sigOk = false;                                      // (1.45) its signature verified
-     const uint8_t* const air = f;                            // (1.46) as heard
-@@ -2195,7 +2196,7 @@
+     uint32_t airId = 0;                                      // (1.47.1) the packet's own id, when it is a text sent again
+@@ -2279,7 +2280,7 @@
          }
          if (a.from == m->myNum) return ownHeard(m, &a, unixNow, nowMs, rssi, snr);
          if (!sigCheck(m, &a, &d, nowMs, &sigOk)) return MTR_REFUSED;   // (1.45) before it is passed on or remembered
@@ -85,7 +85,7 @@
          const int tl = m->relayOn && !m->mqttIn && d.portnum == MT_PORT_TRACEROUTE && a.to != m->myNum ? traceHop(m, &a, &d, ch, snr, traced, sizeof(traced)) : 0;
          if (tl > 0) { f = traced; n = tl; }
          if (!m->mqttIn) relayHeard(m, f, n, &a, snr, nowMs, true);   // (1.44) role CLIENT: passed on? (every copy is looked at)
-@@ -2717,7 +2718,7 @@
+@@ -2829,7 +2830,7 @@
  
  void mtmPhoneEnv(MtMesh* m, uint32_t unixNow) {
      if (m->env.kind != MT_TELE_ENV) return;

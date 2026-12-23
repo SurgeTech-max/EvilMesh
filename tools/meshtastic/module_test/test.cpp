@@ -10,6 +10,18 @@ static std::deque<Frame> toUs, toPeer;
 static bool capThere = true, isUp = false;
 static bool rising = false;
 static uint32_t endsAt = 0, seq = 0;
+// Two relays between the nodes, as Meshtastic's are: the second passes a packet on once, so a repeat under the same id ends
+// there. Of the packets to one node, the first `lose` are lost after it. Ours are written down: id, and when.
+static bool twoRelays = false;
+struct Way { std::set<uint32_t> passed; int lose = 0; bool cut = false; } wayOut, wayIn;
+static std::vector<std::pair<uint32_t, uint32_t>> tries;   // id, ms since the card was last written
+static uint32_t le32(const uint8_t* b) { return b[0] | b[1] << 8 | b[2] << 16 | (uint32_t)b[3] << 24; }
+static bool arrives(Way& w, const uint8_t* f) {
+  if (!twoRelays || le32(f) == MT_BROADCAST) return true;
+  if (w.cut || !w.passed.insert(le32(f + 8)).second) return false;
+  if (w.lose > 0) { w.lose--; return false; }
+  return true;
+}
 namespace meshradio {
 static MtRadioPlan pl;
 void begin(const MtRadioPlan& p, bool) { pl = p; isUp = false; rising = true; }
@@ -19,7 +31,7 @@ void end() { isUp = rising = false; }
 bool up() { return isUp; }
 const char* why() { return isUp ? "" : "LoRa cap not found"; }
 bool busy() { return isUp && (int32_t)(endsAt - millis()) > 0; }
-bool send(const uint8_t* f, int n) { CHECK(!busy()); endsAt = millis() + mtFrameAirMs(n, pl.sf, pl.bwKhz, pl.cr); toPeer.push_back({{f, f + n}, endsAt}); seq++; return true; }
+bool send(const uint8_t* f, int n) { CHECK(!busy()); endsAt = millis() + mtFrameAirMs(n, pl.sf, pl.bwKhz, pl.cr); if (le32(f) != MT_BROADCAST) tries.push_back({le32(f + 8), simMs - wroteMs}); if (arrives(wayOut, f)) toPeer.push_back({{f, f + n}, endsAt}); seq++; return true; }
 int receive(uint8_t* b, int cap, int* rssi, float* snr) {
   if (!isUp || busy() || toUs.empty() || (int32_t)(toUs.front().at - millis()) > 0) return 0;
   const Frame f = toUs.front(); toUs.pop_front();
@@ -50,7 +62,7 @@ static void peerPoll() {
   while (!toPeer.empty() && (int32_t)(toPeer.front().at - simMs) <= 0) { const Frame f = toPeer.front(); toPeer.pop_front(); mtmOnFrame(&P, f.b.data(), (int)f.b.size(), -60, 8, simMs, 0); }
   if ((int32_t)(peerFree - simMs) > 0) return;
   const int n = mtmNextTx(&P, simMs, 0, b, sizeof(b));
-  if (n > 0) { const uint32_t air = mtFrameAirMs(n, 11, 250, 5); peerFree = simMs + air + 100; toUs.push_back({{b, b + n}, simMs + air}); }
+  if (n > 0) { const uint32_t air = mtFrameAirMs(n, 11, 250, 5); peerFree = simMs + air + 100; if (arrives(wayIn, b)) toUs.push_back({{b, b + n}, simMs + air}); }
   mtmTick(&P, simMs);
 }
 
@@ -93,7 +105,7 @@ int main(int, char** argv) {
   CHECK(keyFile.size() == 16 && nvsKey.size() == 32);
   const std::string key1 = slurp(kp), nvs1 = nvsKey;
   CHECK(key1.size() == 70 && key1.compare(0, 5, "PRIV:") == 0);
-  step(Nav::NONE, 'i'); CHECK(scr.has("NIGHTSIGNAL 1.3.2") && scr.has("on, 0 keys") && scr.has("US LongFast 906.875"));
+  step(Nav::NONE, 'i'); CHECK(scr.has("NIGHTSIGNAL 1.3.3") && scr.has("on, 0 keys") && scr.has("US LongFast 906.875"));
   step(Nav::BACK);
   closeIt();
   nvsKey.clear();                                   // 2. a full flash wiped the Cardputer's own copy
@@ -221,6 +233,32 @@ int main(int, char** argv) {
   { const MtMesh* m = meshnode::mesh(); CHECK(!meshservice::toolStarts("NightSignal", 0, 8) && HardwareSerial::open == 1); CHECK(openIt() && meshnode::mesh() == m); run(100);
     CHECK(scr.has(" new")); step(Nav::DOWN); step(Nav::SELECT); step(); CHECK(scr.has("while away") && meshservice::unread() == 0);
     closeIt(); meshservice::toolEnds(); CHECK(meshservice::running() && meshnode::mesh() == m); }
+  // 14b. past a second relay (NightGlass 1.47.1): a later try under a new packet id gets there, is shown once, and is confirmed
+  { MtMesh* m = meshnode::mesh(); const char* why = "";
+    const auto ours = [&](const char* t) { int n = 0; for (int i = 0; i < m->nChat; i++) n += !strcmp(m->chat[i].text, t); return n; };
+    const auto theirs = [&](const char* t) { int n = 0; for (int i = 0; i < P.nChat; i++) n += !strcmp(P.chat[i].text, t); return n; };
+    const auto rec = [&]() -> MtNodeRec* { for (int i = 0; i < m->nNodes; i++) if (m->nodes[i].num == PEER) return &m->nodes[i]; return nullptr; };
+    CHECK(rec() && rec()->again, "forgotten in a pause: it does not know that the other node understands");
+    twoRelays = true; tries.clear(); wayOut.lose = 1;
+    CHECK(meshnode::sendText("over two relays", PEER, 0, 0, false, &why)); background(90000);
+    CHECK(theirs("over two relays") == 1 && ours("over two relays") == 1 && m->chat[m->nChat - 1].state == MTC_DELIVERED, "%d there, state %d", theirs("over two relays"), m->chat[m->nChat - 1].state);
+    CHECK(tries.size() >= 2 && tries[0].first != tries[1].first, "%d tries", (int)tries.size());
+    CHECK(slurp("/meshtastic/log.txt").find(", as id ") != std::string::npos);
+    const int un = meshservice::unread();            // the other way: our acknowledgement is lost, theirs comes again
+    wayOut.lose = 1; mtmSendText(&P, "back over two", us, simMs, 0, 0); background(90000);
+    CHECK(ours("back over two") == 1 && meshservice::unread() == un + 1 && stateOf("back over two") == MTC_DELIVERED, "shown %d times, state %d", ours("back over two"), stateOf("back over two"));
+    // to any other node every try keeps the text's id; and no file is written by itself in the second before a try
+    wayIn.cut = wayOut.cut = true; int late = 0, close = 0; uint32_t wrote0 = wroteMs; int writes = 0;
+    for (int k = 0; k < 6; k++) {
+      tries.clear(); rec()->again = false;
+      CHECK(meshnode::sendText("to a stock node", PEER, 0, 0, false, &why));
+      for (int i = 0; i < 3000 && mtmTextWaits(m, false); i++) { if (i % 3 == k % 3) mtmSendText(&P, "chatter", MT_BROADCAST, simMs, 0, 0); background(1000 + 70 * (uint32_t)k); writes += wroteMs != wrote0; wrote0 = wroteMs; }
+      std::set<uint32_t> ids; for (auto& t : tries) ids.insert(t.first);
+      CHECK(ids.size() == 1 && tries.size() == (size_t)MT_TRIES_ALL, "%d ids in %d tries", (int)ids.size(), (int)tries.size());
+      for (size_t i = 1; i < tries.size(); i++) { late++; close += tries[i].second < 1000; }
+    }
+    CHECK(close == 0 && writes > 100, "%d of %d tries right after a write to the card (%d writes)", close, late, writes);
+    twoRelays = false; wayIn = wayOut = Way(); background(60000); }
   const std::string logBefore = serialLog;
   // 15. a list on the card that does not open is not replaced by a shorter one
   { const std::string l = slurp("/meshtastic/nodes.txt"); CHECK(count(l, "\n") > MT_NODES + 20); wontOpen = "/meshtastic/nodes.txt"; serialLog.clear();

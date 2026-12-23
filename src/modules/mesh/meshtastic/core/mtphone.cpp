@@ -27,7 +27,8 @@ bool mtpConnected(const MtPhone* p) { return p->state != MTPS_IDLE; }
 
 void mtpDisconnect(MtPhone* p, MtMesh* m, int unread) {
     for (int i = 0; i < unread && i < 4; i++)
-        if (p->gaveId[i]) { mtmPhoneHas(m, p->gaveFrom[i], p->gaveId[i], false); p->gaveId[i] = 0; }   // given again next time
+        if (p->gaveId[i] && p->gaveSaid[i]) { mtmPhoneOwe(m, p->gaveId[i], p->gaveSaid[i]); p->gaveId[i] = 0; }   // (1.47.1)
+        else if (p->gaveId[i]) { mtmPhoneHas(m, p->gaveFrom[i], p->gaveId[i], false); p->gaveId[i] = 0; }   // given again next time
     p->state = MTPS_IDLE;
     p->qsDue = 0;
     mtmPhoneOn(m, false);
@@ -122,7 +123,7 @@ static void writeNode(PbW* w, const MtNodeRec* r) {
 
 static void writeOwnNode(PbW* w, const MtMesh* m) {
     pbU32(w, 1, m->myNum);
-    uint8_t tmp[96];
+    uint8_t tmp[120];                                    // (1.47.1: a 39-letter name and the mark: 99)
     const int n = mtUserEncode(&m->me, tmp, sizeof(tmp));
     if (n > 0) pbBytes(w, 2, tmp, n, true);
     if (m->shareFix && m->hasFix) writePosition(w, 3, m->fixLatI, m->fixLonI, 0, m->fixAlt, 32);   // (1.46) for its own app only
@@ -579,7 +580,7 @@ static bool answer(MtPhone* p, MtMesh* m, uint32_t reqId, const MtAdmin* a, uint
     pbInit(&w, k.d.payload, sizeof(k.d.payload));
     switch (a->kind) {
     case MTA_GET_OWNER: {
-        uint8_t tmp[96];
+        uint8_t tmp[120];                                    // (1.47.1: a 39-letter name and the mark: 99)
         const int n = mtUserEncode(&m->me, tmp, sizeof(tmp));
         if (n <= 0) return false;
         pbBytes(&w, 4, tmp, n, true);
@@ -1070,6 +1071,7 @@ static int nextFrame(MtPhone* p, MtMesh* m, uint8_t* out, int cap, MtPhonePacket
                 return w.ok ? w.n : 0;
             }
             if (!k.notice && k.d.portnum == MT_PORT_TEXT) { text->from = k.from; text->id = k.id; }
+            else if (const uint8_t says = mtmPhoneSays(m, &k)) { text->from = k.from; text->id = k.d.requestId; text->ch = says; }   // (1.47.1)
             if (k.notice) {                                  // (1.45.2) ClientNotification: reply_id, time, level WARNING, message
                 const int s = pbBegin(&w, FR_NOTIFICATION);
                 if (k.d.requestId) pbU32(&w, 1, k.d.requestId, true);
@@ -1092,10 +1094,12 @@ int mtpFromRadio(MtPhone* p, MtMesh* m, uint8_t* out, int cap, uint32_t nowMs) {
     (void)nowMs;
     MtPhonePacket text;
     text.from = text.id = 0;
+    text.ch = 0;                                             // (1.47.1) not a text: what it said of one (MtChatState)
     const int n = nextFrame(p, m, out, cap, &text);
     if (n <= 0) return n;
-    for (int i = 3; i > 0; i--) { p->gaveFrom[i] = p->gaveFrom[i - 1]; p->gaveId[i] = p->gaveId[i - 1]; }
+    for (int i = 3; i > 0; i--) { p->gaveFrom[i] = p->gaveFrom[i - 1]; p->gaveId[i] = p->gaveId[i - 1]; p->gaveSaid[i] = p->gaveSaid[i - 1]; }
     p->gaveFrom[0] = text.from;
     p->gaveId[0] = text.id;
+    p->gaveSaid[0] = text.ch;
     return n;
 }

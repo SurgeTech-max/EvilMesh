@@ -187,3 +187,4 @@ step('O', refusal(0x146C0, mesh_pb2.Routing.NO_RESPONSE, 'a module not here: no 
 # a bell: the app gets the text as it came
 step(bc_air(AN, 0x146C1, mesh_pb2.Data(portnum=portnums_pb2.TEXT_MESSAGE_APP, payload=b'ring \x07')))
 step('D', lambda g: check([p.decoded.payload for p in texts_in(g)] == [b'ring \x07'], 'a bell reaches the app'))
+exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'session1471.py')).read())   # (1.47.1) confirmations while the phone was away

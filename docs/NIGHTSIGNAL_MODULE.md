@@ -1,9 +1,9 @@
 # NightSignal, as an Evil module
 
-NightSignal 1.3.2 for the Cap LoRa-1262 on the Cardputer-Adv: menu **Mesh / Comms → NightSignal**. It speaks Meshtastic on the air,
+NightSignal 1.3.3 for the Cap LoRa-1262 on the Cardputer-Adv: menu **Mesh / Comms → NightSignal**. It speaks Meshtastic on the air,
 unchanged, with stock Meshtastic nodes and with NightSignal and NightGlass.
 
-**1.3 froze a real Cardputer at power-on. 1.3.1 is the fix, 1.3.2 corrects its stack check; neither has been tried on a device yet:** it builds, and the
+**1.3 froze a real Cardputer at power-on. 1.3.1 is the fix, 1.3.2 corrects its stack check, 1.3.3 brings a newer message core; none has been tried on a device yet:** it builds, and the
 computer-side tests pass on macOS and Linux, now with the radio code and RadioLib on a simulated chip.
 
 ## What it does
@@ -24,6 +24,21 @@ computer-side tests pass on macOS and Linux, now with the radio code and RadioLi
 | ESC | back; on the first page, leave |
 
 Marks before your own texts: `>` sending, `-` sent, `~` relayed, `+` delivered, `!` failed.
+
+## Past a second relay (1.3.3)
+
+A Meshtastic relay passes a packet on again only if it hears the writer itself, so a repeat under the same packet number ended at the
+second relay. From NightGlass 1.47.1, through NightSignal 1.2.1:
+
+- **Later tries of a private text** go under a new packet number, with the text's own number inside the encryption. The other side shows
+  the text once and confirms it. **Only to a node known to understand this** (NightGlass 1.47.1, NightSignal 1.2.1, this 1.3.3, or
+  newer): it says so in its name card, its private texts and its confirmations. **Put it on both devices.** To any other node a text
+  keeps its number, as before.
+- **Repeated confirmations** get a number of their own, toward every node.
+- What goes on the air for it is one extra field (1471), which other nodes skip: in the name card, in private texts, and in repeated
+  confirmations to nodes that use it. Radio settings, keys and the existing fields are unchanged.
+- After a restart, what the other node understands is learned again from the first thing it sends. A pause for a tool does not lose it.
+- NightSignal writes nothing to the card by itself in the second before a try. Other tools of Evil that write to the card are not held.
 
 ## Always on
 
@@ -75,7 +90,7 @@ watchdog, so the device just stands still. Which of these the real device met is
 
 **Where it stopped** is in `/meshtastic/log.txt`, each line written before the thing it names (also on serial, `[NightSignal]`):
 
-    start: power-on, version 1.3.2, … KB free
+    start: power-on, version 1.3.3, … KB free
     start: GPS port opened
     start: radio init
     start: radio up
@@ -123,8 +138,8 @@ When the service stops, the radio chip is left in standby. The standalone NightS
 
 | | Evil alone | NightSignal 1.2 | Now | |
 |---|---|---|---|---|
-| App image | 3,979,888 | 4,078,272 | 3,555,584 | 638,720 left in the 4 MB slot |
-| Static RAM | 137,596 | 138,580 | 124,796 | 13,784 bytes less than in 1.2, which go to the heap |
+| App image | 3,979,888 | 4,078,272 | 3,557,248 | 637,056 left in the 4 MB slot |
+| Static RAM | 137,596 | 138,580 | 124,964 | 13,616 bytes less than in 1.2, which go to the heap |
 
 **Free memory at the menu: counted, not measured.** 90 and 59 KB are the figures in Evil's own source comments; the rest is added up
 from the builds and the structures.
@@ -135,8 +150,8 @@ from the builds and the structures.
 | Tools removed | about 103 KB | about 72 KB |
 | **With the service running** | **about 63 KB** | **about 32 KB** |
 
-The service takes about 40 KB, 28 KB of it in one block: the node 28.1, its files, log and GPS 3.9, work space 6.5, the radio 0.9. It
-takes them at power-on, before WiFi splits the memory. 
+The service takes about 40 KB, 28 KB of it in one block: the node 28.3, its files, log and GPS 3.9, work space 6.5, the radio 0.9. It
+takes them at power-on, before WiFi splits the memory.
 
 **Stack (corrected in 1.3.2).** The node runs on the stack of whatever tool gives it its turn: 8 KB in all. Read from the firmware file,
 a turn needs up to **5.5 KB**: a private message whose sender's key has to be looked up on the card before the acknowledgement. The
@@ -190,13 +205,13 @@ The files are in `out_nightsignal/` (not in git). Hold G0 while plugging in if t
 
 **Everything, erasing the Cardputer's settings and its copy of the key:**
 
-    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/NightSignal-1.3.2-full-flash.bin
+    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/NightSignal-1.3.3-full-flash.bin
 
 **Keeping them** (the settings area at 0x9000 is not touched):
 
-    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/bootloader.bin 0x8000 out_nightsignal/partitions.bin 0xe000 out_nightsignal/boot_app0.bin 0x10000 out_nightsignal/NightSignal-1.3.2-app.bin
+    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/bootloader.bin 0x8000 out_nightsignal/partitions.bin 0xe000 out_nightsignal/boot_app0.bin 0x10000 out_nightsignal/NightSignal-1.3.3-app.bin
 
-**M5Launcher:** copy `NightSignal-1.3.2-app.bin` to the card and install it from there. By its source (main, 22 December 2026)
+**M5Launcher:** copy `NightSignal-1.3.3-app.bin` to the card and install it from there. By its source (main, 22 December 2026)
 the launcher makes a slot of the size needed, and about 6.5 MB is free on 8 MB if no other app is installed. Not tried, and
 older launcher versions may refuse it. Evil's `generic-cardputer` build is no help here: it has the same 4 MB slot and no
 keyboard, so this module would not be listed.

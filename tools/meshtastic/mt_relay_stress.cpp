@@ -45,7 +45,7 @@
 //     MT_TRIES_ALL tries; each at least MT_PROCESSING_MS + MT_TRY_EXTRA_MS after the one before, (1.46.1) the late
 //     ones at least their MT_LATE_MS (also after a copy heard
 //     passed on, when the tries go on: 1.45.2's rule, no try after that, is gone); across all layouts some direct
-//     messages were heard passed on (the path is exercised); the late acknowledgements taken are counted;
+//     messages were heard passed on (the path is exercised); (1.47.1) a try under a new packet id counts for its text; the late acknowledgements taken are counted;
 // and no AddressSanitizer / UndefinedBehaviorSanitizer error. tools/mt_relay_stress.sh mutate builds copies of the
 // Cardputer's code broken on purpose (no history, no hop taken off, no giving up, no budget), to show the checks catch
 // each. TRACE_ID=<packet id in hex> prints what each Cardputer heard and passed on of that packet.
@@ -255,7 +255,7 @@ static void cpSent(int i, const std::vector<uint8_t>& f, uint32_t now, int seed,
 
 // ---------------------------------------------------------------- the run
 struct Stats { double clique = 0; int cliqueN = 0; int chainSent = 0, chainGot = 0; uint64_t relays = 0, hostile = 0, frames = 0, forgedSent = 0, sigBad = 0, sigOk = 0,
-               relayedDone = 0, lateAcks = 0; };
+               relayedDone = 0, lateAcks = 0, newIds = 0; };
 
 static void layout(int mode) {
     for (int i = 0; i < MAXN; i++)
@@ -469,15 +469,18 @@ static void runOne(int seed, int mode, Stats* s) {
             if (from == num[i] && kind[i] != HX && !firstSent.count(key)) firstSent[key] = now;
             if (kind[i] == CP && from == num[i] && rd32(&out[0]) != MT_BROADCAST && (out[12] & 8)) {   // R10: own direct, ack wanted
                 char w[160];
-                if (rec[i].acked.count(id)) {
+                uint32_t text = id;                          // (1.47.1) a later try has a packet id of its own: counted by the text
+                for (const auto& x : mesh[i].tx) if (x.used && x.airId == id && id) text = x.id;
+                if (text != id) s->newIds++;
+                if (rec[i].acked.count(text)) {
                     snprintf(w, sizeof w, "R10 node %d tried its own %08x again after taking its acknowledgement", i, id);
                     fail(w, seed);
                 }
-                auto& v = rec[i].tries[id];
+                auto& v = rec[i].tries[text];
                 bool ack = false;                            // (1.46) the acknowledgement of a text: stock's own timing
-                for (const auto& x : mesh[i].tx) ack |= x.used && x.id == id && x.d.portnum == MT_PORT_ROUTING;
-                if (ack) rec[i].ackIds.insert(id);
-                ack = rec[i].ackIds.count(id) > 0;
+                for (const auto& x : mesh[i].tx) ack |= x.used && x.id == text && x.d.portnum == MT_PORT_ROUTING;
+                if (ack) rec[i].ackIds.insert(text);
+                ack = rec[i].ackIds.count(text) > 0;
                 const int late = (int)v.size() - MT_TRIES;   // (1.46.1) which late try this is
                 const uint32_t least = ack ? MT_REACK_GAP_MS : late >= 0 && late < MT_LATE_TRIES ? MT_LATE_MS[late] : MT_PROCESSING_MS + MT_TRY_EXTRA_MS;
                 if (!v.empty() && now - v.back() < least) {
@@ -555,12 +558,15 @@ int main(int argc, char** argv) {
         printf("    Cardputers' direct messages heard passed on: %llu; late acknowledgements taken: %llu\n",
                (unsigned long long)m.relayedDone, (unsigned long long)m.lateAcks);
         s.relayedDone += m.relayedDone;
+        s.newIds += m.newIds;
         printf("    most relay airtime of one Cardputer in 59 minutes: %.1f s (budget %.0f s)\n", maxRelayAir / 1000.0,
                mtmRelayBudgetMs() / 1000.0);
         s.relays += m.relays;
         if (fails > f0) printf("    %d failure(s)\n", fails - f0);
     }
     if (s.relayedDone == 0) fail("R10 no direct message of a Cardputer was heard passed on in any layout (the path is not exercised)", first);
+    printf("tries under a new packet id: %llu\n", (unsigned long long)s.newIds);
+    if (s.newIds == 0) fail("R10 no try went under a new packet id (1.47.1: the path is not exercised)", first);
     printf("%s\n", fails ? "RELAY STRESS: FAILURES" : "RELAY STRESS: all checks passed");
     return fails ? 1 : 0;
 }

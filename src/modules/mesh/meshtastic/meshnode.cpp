@@ -73,7 +73,7 @@ struct Node {
   char log[LOG_BUF] = "";
   int logLen = 0;
   uint32_t logLost = 0, watchSeq = 0, damagedSeen = 0, scansSeen = 0, scansBusySeen = 0, loopLastMs = 0, loopGapMax = 0;
-  char way[28];
+  char way[28], as[24];
   // clock and place
   gpsx::GpsCore gps;
   bool gpsHeld = false;                             // another tool has its serial port
@@ -218,12 +218,19 @@ void logNow(const char* fmt, ...) {
   f.printf("%lu --:--:-- %s\n", (unsigned long)millis(), line);
   f.close();
 }
+// Nothing goes to the card by itself while a packet is on the air, or while a text's next try (its late ones too) or an
+// acknowledgement is due within the next second: a write can stop the loop for 0.4 s. Not held for a text that itself waits
+// for the hour's sending limit. (NightSignal's cardHold; what other tools of Evil write is not asked.)
+static bool cardHold() {
+  if (!meshradio::up()) return false;
+  return meshradio::busy() || (meshradio::dutyAllows(255, false) && mtmTxSoon(M, millis(), 1000));
+}
 static void logFlush(bool force) {
   if (!N->logLen || !storage().sdOk()) return;
   const uint32_t now = millis();
   if (!force) {
     const bool full = N->logLen > LOG_BUF * 5 / 8 && now - N->lastSendMs >= 300;
-    if (meshradio::busy() || mtmAckWaitMs(M, now) >= 0) return;
+    if (mtmAckWaitMs(M, now) >= 0 || cardHold()) return;
     if (!full && now - N->lastSendMs < LOG_QUIET_MS) return;
     for (int i = 0; !full && i < MT_TXQ; i++)
       if (M->tx[i].used && M->tx[i].tries < mtmTriesOf(&M->tx[i]) && (int32_t)(M->tx[i].nextMs - now) < 1500) return;
@@ -248,6 +255,11 @@ static const char* wayOut(const MtEvent& e) {
   if (e.via) snprintf(N->way, sizeof(N->way), " via ..%02x", e.via);
   return N->way;
 }
+static const char* sentAs(const MtEvent& e) {      // a text sent again goes under a packet id of its own
+  N->as[0] = 0;
+  if (e.port == MT_PORT_TEXT && e.ref) snprintf(N->as, sizeof(N->as), ", as id %08lx", (unsigned long)e.ref);
+  return N->as;
+}
 static const char* portName(uint8_t p) {
     return p == MT_PORT_TEXT ? "text" : p == MT_PORT_ROUTING ? "ack" : p == MT_PORT_NODEINFO ? "card" : p == MT_PORT_POSITION ? "position" : "other";
 }
@@ -268,8 +280,8 @@ static void logEvents() {
                             e.tryNo, e.ch, (e.ref & 0xff) == MT_ASK_DIRECT ? "heard directly" : (e.ref & 0xff) == MT_ASK_OPENED ? "opened" : "written to",
                             (unsigned long)(e.ref >> 8), (unsigned long)e.err);
                 else
-                    logLine("tx %s to !%08lx id %08lx try %u ch %u%s%s%s", portName(e.port), peer, id, e.tryNo, e.ch, e.pki ? " private" : "",
-                            e.fromPhone ? " from app" : "", wayOut(e));
+                    logLine("tx %s to !%08lx id %08lx try %u ch %u%s%s%s%s", portName(e.port), peer, id, e.tryNo, e.ch, e.pki ? " private" : "",
+                            e.fromPhone ? " from app" : "", wayOut(e), sentAs(e));
                 N->watchSeq = meshradio::sentCount() + 1;               // sent right after this (radioLoop)
                 break;
             case MTE_ACKED:
@@ -286,8 +298,8 @@ static void logEvents() {
             case MTE_KEY_RETRY: logLine("key sent to !%08lx; id %08lx tried again as %08lx", peer, id, ref); break;
             case MTE_FAILED: logLine("FAILED %s id %08lx to !%08lx after %u tries", portName(e.port), id, peer, e.tryNo); break;
             case MTE_DM_IN:
-                logLine("rx %s from !%08lx id %08lx%s%s ch %u (%d dBm, %d dB)%s", portName(e.port), peer, id, e.copy ? " COPY" : "", e.pki ? " private" : "",
-                        e.ch, e.rssi, e.snr, wayIn(e));
+                logLine("rx %s from !%08lx id %08lx%s%s ch %u (%d dBm, %d dB)%s%s", portName(e.port), peer, id, e.copy ? " COPY" : "", e.pki ? " private" : "",
+                        e.ch, e.rssi, e.snr, wayIn(e), sentAs(e));
                 break;
             case MTE_ACK_DUE:
                 logLine("ack for %08lx from !%08lx queued (id %08lx, after %d ms)%s", ref, peer, id, (int)e.rssi,
@@ -1038,10 +1050,10 @@ void poll(bool waitForAck) {
   logTiming();
   logFlush(false);
   // Nothing is written to the card while a text waits for its acknowledgement, a packet is due or the radio is sending;
-  // after 10 minutes of that it is written all the same.
+  // after 10 minutes of that it is written all the same, but never just before a try (cardHold).
   const bool noAck = !meshradio::busy() && mtmAckWaitMs(M, now) < 0, quiet = noAck && !mtmTxDue(M, now) && !mtmTextWaits(M, true);
   if (quiet || !meshradio::up()) N->cardQuietMs = now;
-  const bool cardOk = quiet || !meshradio::up() || (noAck && now - N->cardQuietMs >= 600000);
+  const bool cardOk = !cardHold() && (quiet || !meshradio::up() || (noAck && now - N->cardQuietMs >= 600000));
   if (cardOk && M->keysLearned != N->keysSaved && now - N->keysSaveMs >= 15000) { N->keysSaveMs = now; savePeerKeys(); }
   if (cardOk && M->storeGen != N->storeSaved && now - N->storeSaveMs >= STORE_EVERY_MS) saveStore();
   // The device may be switched off at any time: a text is on the card a few seconds after it came or went.

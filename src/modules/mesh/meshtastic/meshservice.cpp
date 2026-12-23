@@ -16,7 +16,7 @@
 namespace evil {
 namespace meshservice {
 
-// Counted, not measured (docs/NIGHTSIGNAL_MODULE.md): the node takes about 40 KB, 28.1 of them in one piece.
+// Counted, not measured (docs/NIGHTSIGNAL_MODULE.md): the node takes about 40 KB, 28.3 of them in one piece.
 static const uint32_t NODE_COST = 41 * 1024, NODE_BLOCK = 29 * 1024;
 static const uint32_t LEAVE_FREE = 23 * 1024;       // free after a start from the menu, or it is not started
 static const uint32_t TOO_LOW = 16 * 1024;          // less than this free while another tool runs: the node gives way
@@ -77,6 +77,10 @@ bool on() { return meshnode::on(); }
 // Which texts were not read yet: the card does not keep that, and the node must be able to go and come back without losing it.
 static struct { uint32_t from, id; } s_unread[MT_CHAT];
 static int s_nUnread = 0;
+// And which nodes know a text sent again under a new packet id (MtNodeRec.again): the core has that in memory only, and learns
+// it anew only from what such a node sends. Without this, texts would not get past a second relay after every pause.
+static uint32_t s_again[MT_NODES];
+static int s_nAgain = 0;
 
 // Only takes the memory; pump() does the rest.
 static bool startNode(const char* when, const char** why) {
@@ -94,6 +98,8 @@ static void stopNode(const char* why) {
   Serial.printf("[NightSignal] stopped: %s\n", why);
   if (const MtMesh* m = meshnode::mesh()) {         // (on its way up: the marks are still kept from the last time)
     s_nUnread = 0;
+    s_nAgain = 0;
+    for (int i = 0; i < m->nNodes; i++) if (m->nodes[i].again) s_again[s_nAgain++] = m->nodes[i].num;
     for (int i = 0; i < m->nChat; i++) if (m->chat[i].unread) s_unread[s_nUnread++] = {m->chat[i].from, m->chat[i].id};
   }
   s_going = false;
@@ -115,6 +121,8 @@ static void started() {
   for (int i = 0; i < m->nChat; i++)
     for (int k = 0; k < s_nUnread; k++) if (m->chat[i].from == s_unread[k].from && m->chat[i].id == s_unread[k].id) m->chat[i].unread = true;
   s_nUnread = 0;
+  for (int i = 0; i < m->nNodes; i++)
+    for (int k = 0; k < s_nAgain; k++) if (m->nodes[i].num == s_again[k]) m->nodes[i].again = true;
   meshnode::printStatus(s_when);
   if (meshradio::up()) { s_off = false; return; }
   s_off = true;

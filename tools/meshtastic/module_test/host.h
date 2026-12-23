@@ -60,7 +60,8 @@ bool Storage::exists(const char* p) { return there(p); }
 bool Storage::remove(const char* p) { return unlink(at(p).c_str()) == 0; }
 bool Storage::rename(const char* a, const char* b) { return !there(b) && ::rename(at(a).c_str(), at(b).c_str()) == 0; }   // (as FAT: not over a file)
 static int slowOpens = 0; static uint32_t slowMs = 0;   // so many files take so long to open
-fs::File Storage::open(const char* p, const char* mode, bool) { if (slowOpens > 0) { slowOpens--; delay(slowMs); } if (wontOpen == p && !strcmp(mode, "r")) return fs::File(); return fs::File(fopen(at(p).c_str(), !strcmp(mode, "r") ? "rb" : !strcmp(mode, "a") ? "ab" : "wb")); }
+static uint32_t wroteMs = 0;                        // when a file was last opened to be written
+fs::File Storage::open(const char* p, const char* mode, bool) { if (strcmp(mode, "r")) wroteMs = simMs; if (slowOpens > 0) { slowOpens--; delay(slowMs); } if (wontOpen == p && !strcmp(mode, "r")) return fs::File(); return fs::File(fopen(at(p).c_str(), !strcmp(mode, "r") ? "rb" : !strcmp(mode, "a") ? "ab" : "wb")); }
 int Storage::cfgInt(const char* k, int def) { return !strcmp(k, "mesh_service") ? serviceOn : def; }
 int boardBattery() { return 80; }
 int boardGpsDefaultMode() { return 1; }

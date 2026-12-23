@@ -66,6 +66,7 @@ int mtDataEncode(const MtData* d, uint8_t* out, int cap) {
     pbFixed32(&w, 8, d->emoji);
     if (d->hasBitfield) pbU32(&w, 9, d->bitfield, true);
     if (d->sigLen == MT_SIG_SIZE) pbBytes(&w, 10, d->sig, MT_SIG_SIZE, true);   // (1.45)
+    if (d->mark) pbU32(&w, MT_AGAIN_FIELD, d->again, true);                     // (1.47.1)
     return w.ok ? w.n : 0;
 }
 
@@ -122,6 +123,7 @@ bool mtDataDecode(const uint8_t* in, int len, MtData* d) {
                 d->sigLen = f.len;
                 if (f.len == MT_SIG_SIZE) memcpy(d->sig, f.data, MT_SIG_SIZE);
                 break;
+            case MT_AGAIN_FIELD: if (f.wireType == PB_VARINT) { d->mark = true; d->again = (uint32_t)f.v; } break;   // (1.47.1)
             default: break;                                      // newer fields: skipped
         }
     }
@@ -146,6 +148,7 @@ int mtUserEncode(const MtUser* u, uint8_t* out, int cap) {
     pbU32(&w, 7, u->role);
     pbBytes(&w, 8, u->publicKey, u->publicKeyLen);
     pbBool(&w, 9, u->unmsg);                                 // (1.46) left out unless set: two bytes less on the air
+    pbBool(&w, MT_AGAIN_FIELD, u->again);                    // (1.47.1)
     return w.ok ? w.n : 0;
 }
 
@@ -163,6 +166,7 @@ bool mtUserDecode(const uint8_t* in, int len, MtUser* u) {
             case 6: if (f.wireType != PB_VARINT) return false; u->licensed = f.v != 0; break;
             case 7: if (f.wireType != PB_VARINT) return false; u->role = (uint32_t)f.v; break;
             case 9: if (f.wireType == PB_VARINT) { u->hasUnmsg = true; u->unmsg = f.v != 0; } break;   // (1.46)
+            case MT_AGAIN_FIELD: u->again = f.wireType == PB_VARINT && f.v != 0; break;   // (1.47.1)
             case 8:
                 if (f.wireType != PB_LEN) return false;
                 if (f.len <= (int)sizeof(u->publicKey)) { memcpy(u->publicKey, f.data, (size_t)f.len); u->publicKeyLen = f.len; }

@@ -29,6 +29,7 @@ void mtmInit(MtMesh* m, uint32_t myNum, const char* longName, const char* shortN
     else mtShortName(myNum, m->me.shortName);
     m->me.hwModel = MT_HW_CARDPUTER_ADV;                     // (1.41) Meshtastic's own number for this device (was PRIVATE_HW)
     m->me.role = MT_ROLE_CLIENT_MUTE;
+    m->me.again = true;                                      // (1.47.1)
     MtChannels c;
     mtChDefaults(&c);
     mtmSetChannels(m, &c, "LongFast");
@@ -618,9 +619,36 @@ void mtmPhoneHas(MtMesh* m, uint32_t from, uint32_t id, bool has) {
     for (int i = 0; i < m->nChat; i++)
         if (m->chat[i].from == from && m->chat[i].id == id && m->chat[i].phoneHas != has) { m->chat[i].phoneHas = has; return; }
 }
+// (1.47.1) What became of a text, for the app. A Meshtastic node keeps its routing packets for the app while the phone is
+// away and gives them on reconnecting; here the last word on each text is kept with it instead. It is owed from the
+// moment it happens until a packet that says it is handed over (mtmPhonePop), and again if the phone never read that one.
+// Both apps mark a text "delivered to recipient" only by a packet from its addressee.
+uint8_t mtmPhoneSays(const MtMesh* m, const MtPhonePacket* p) {
+    if (p->notice || p->d.portnum != MT_PORT_ROUTING || !p->d.requestId) return 0;
+    uint32_t err = 0;
+    PbR r;
+    PbField f;
+    pbReader(&r, p->d.payload, p->d.len);
+    while (pbNext(&r, &f)) if (f.field == 3 && f.wireType == PB_VARINT) err = (uint32_t)f.v;
+    return err ? MTC_FAILED : p->from == m->myNum ? MTC_HEARD : MTC_DELIVERED;
+}
+void mtmPhoneOwe(MtMesh* m, uint32_t appId, uint8_t state) {   // handed over, but never read
+    for (int i = 0; i < m->nChat; i++) {
+        MtChat* c = &m->chat[i];
+        if (c->from == m->myNum && c->owedId == appId && appId && !c->owed) { c->owed = state; return; }   // (something newer stands)
+    }
+}
+static void owe(MtMesh* m, uint32_t id, uint32_t appId, uint8_t state, uint32_t err) {
+    MtChat* c = chatById(m, id);
+    if (!c) return;
+    c->owed = state;
+    c->owedErr = (uint8_t)err;
+    c->owedId = appId;
+}
+static bool owedNow(const MtMesh* m, const MtChat* c) { return c->owed && c->phoneHas && !phoneWaiting(m, c); }   // (its text first)
 int mtmPhoneBacklog(const MtMesh* m) {
     int n = 0;
-    for (int i = 0; i < m->nChat; i++) n += !m->chat[i].phoneHas && !phoneWaiting(m, &m->chat[i]);
+    for (int i = 0; i < m->nChat; i++) n += (!m->chat[i].phoneHas && !phoneWaiting(m, &m->chat[i])) || owedNow(m, &m->chat[i]);
     return m->phoneOn ? n : 0;
 }
 
@@ -663,6 +691,19 @@ void mtmPhoneFill(MtMesh* m) {
         }
         mtmPhonePush(m, &p);                                 // (1.46: marked as given in mtmPhonePop)
     }
+    for (int i = 0; i < m->nChat && m->phoneN < MT_PHONEQ; i++) {   // (1.47.1) then what became of texts while it was away
+        MtChat* c = &m->chat[i];
+        if (!owedNow(m, c)) continue;
+        bool waits = false;                                  // (said by a packet in the queue already)
+        for (int k = 0; k < m->phoneN && !waits; k++) {
+            const MtPhonePacket* q = &m->phoneQ[(m->phoneHead + k) % MT_PHONEQ];
+            waits = !q->notice && q->d.requestId == c->owedId && mtmPhoneSays(m, q) == c->owed;
+        }
+        if (waits) continue;
+        mtmPhoneRouting(m, c->owedId, c->owed == MTC_FAILED ? c->owedErr : MT_ROUTING_PORT_ERR_NONE, c->unixT);
+        MtPhonePacket* p = &m->phoneQ[(m->phoneHead + m->phoneN - 1) % MT_PHONEQ];
+        if (c->owed == MTC_DELIVERED) { p->from = c->to; p->ch = c->ch; }
+    }
 }
 
 bool mtmPhonePop(MtMesh* m, MtPhonePacket* out) {
@@ -671,6 +712,11 @@ bool mtmPhonePop(MtMesh* m, MtPhonePacket* out) {
     m->phoneHead = (m->phoneHead + 1) % MT_PHONEQ;
     m->phoneN--;
     if (!out->notice && out->d.portnum == MT_PORT_TEXT) mtmPhoneHas(m, out->from, out->id, true);
+    if (const uint8_t says = mtmPhoneSays(m, out))           // (1.47.1) told
+        for (int i = 0; i < m->nChat; i++) {
+            MtChat* c = &m->chat[i];
+            if (c->from == m->myNum && c->phoneHas && c->owedId == out->d.requestId && c->owed == says) c->owed = 0;   // (before its text: said again after it)
+        }
     return true;
 }
 
@@ -772,7 +818,7 @@ static MtTx* txAdd(MtMesh* m, int room = 0) {
 
 static MtTx* txById(MtMesh* m, uint32_t id) {
     for (int i = 0; i < MT_TXQ; i++)
-        if (m->tx[i].used && m->tx[i].id == id) return &m->tx[i];
+        if (m->tx[i].used && id && (m->tx[i].id == id || m->tx[i].airId == id || m->tx[i].airId2 == id)) return &m->tx[i];   // (1.47.1)
     return nullptr;
 }
 
@@ -789,6 +835,7 @@ static void doneAdd(MtMesh* m, const MtTx* t, uint8_t state) {
     m->doneAt = (m->doneAt + 1) % MT_DONE;
     k->used = true;
     k->id = t->id;
+    k->airId = t->airId;
     k->appId = appIdOf(t);
     k->to = t->to;
     k->ms = t->lastTryMs;
@@ -800,7 +847,7 @@ static MtDone* doneFind(MtMesh* m, uint32_t id, uint32_t from, uint32_t nowMs) {
     for (int i = 0; i < MT_DONE; i++) {
         MtDone* k = &m->done[i];
         if (k->used && nowMs - k->ms > MT_DONE_KEEP_MS) k->used = false;
-        if (k->used && k->id == id && k->to == from) return k;
+        if (k->used && id && (k->id == id || k->airId == id) && k->to == from) return k;
     }
     return nullptr;
 }
@@ -809,6 +856,7 @@ static MtDone* doneFind(MtMesh* m, uint32_t id, uint32_t from, uint32_t nowMs) {
 static void txDone(MtMesh* m, MtTx* t, bool implicit, uint32_t unixNow) {
     MtChat* c = chatById(m, t->id);
     if (c) c->state = implicit ? MTC_HEARD : MTC_DELIVERED;
+    if (c && (t->fromPhone || !implicit)) owe(m, t->id, appIdOf(t), c->state, 0);   // (1.47.1)
     if (t->fromPhone && implicit) mtmPhoneRouting(m, appIdOf(t), MT_ROUTING_PORT_ERR_NONE, unixNow);   // (an explicit one reaches the phone itself)
     if (!implicit) doneAdd(m, t, MTC_DELIVERED);             // (1.45.2) a copy of the ack is then no stray
     t->used = false;
@@ -1109,6 +1157,7 @@ static int32_t roundPos(int32_t v, uint32_t bits) {
     return (int32_t)(((uint32_t)v & mask) + (1u << (31 - bits)));
 }
 
+static const int MT_AGAIN_BYTES = 7;                         // (1.47.1) the mark with an id: 2 for the field's number, up to 5
 static int seal(MtMesh* m, uint32_t to, uint32_t id, bool wantAck, uint8_t hops, const MtData* d0, uint8_t* frame, int cap,
                 uint8_t ch = 0, bool pki = false, uint32_t nowMs = 0) {
     // (1.41) As a Meshtastic node sends everything: the bitfield present, "OK to MQTT" (bit 0) as set (off to start with)
@@ -1118,6 +1167,10 @@ static int seal(MtMesh* m, uint32_t to, uint32_t id, bool wantAck, uint8_t hops,
     // bit 0 "OK to MQTT" as set, bit 1 "wants a response" as Meshtastic's router sets them (Router.cpp, 2.8.3)
     dd.bitfield = (dd.bitfield & ~3u) | (m->okToMqtt ? 1u : 0u) | (dd.wantResponse ? 2u : 0u);
     dd.sigLen = 0;                                           // (1.45) a signature set by the app is never sent
+    dd.mark = m->sealMark;                                   // (1.47.1)
+    dd.again = m->sealAgain;
+    m->sealMark = false;
+    m->sealAgain = 0;
     // (1.45) Signed as Meshtastic 2.8 signs (Router.cpp, perhapsEncode): broadcasts and positions, not private messages,
     // not traceroutes; and here not the name card either (see mtmSetSigning). Only when the 66 bytes still fit.
     if (m->signOn && m->edReady && !pki && (to == MT_BROADCAST || dd.portnum == MT_PORT_POSITION) &&
@@ -1421,7 +1474,7 @@ static void channelGone(MtMesh* m, int ch) {
         t.used = false;
         if (t.d.portnum == MT_PORT_ROUTING) continue;
         if (MtChat* c = chatById(m, t.id)) { c->state = MTC_FAILED; c->why = MTW_NONE; }
-        if (t.fromPhone) mtmPhoneRouting(m, appIdOf(&t), MT_ROUTING_ERR_NO_CHANNEL, 0);
+        if (t.fromPhone) { owe(m, t.id, appIdOf(&t), MTC_FAILED, MT_ROUTING_ERR_NO_CHANNEL); mtmPhoneRouting(m, appIdOf(&t), MT_ROUTING_ERR_NO_CHANNEL, 0); }
         m->storeGen++;
     }
 }
@@ -1447,7 +1500,10 @@ static void giveUp(MtMesh* m, MtTx* t, uint32_t nowMs, uint32_t unixNow) {
         e->tryNo = (uint8_t)t->tries;
         e->fromPhone = t->fromPhone;
     }
-    if (t->fromPhone) mtmPhoneRouting(m, appIdOf(t), MT_ROUTING_ERR_MAX_RETRANSMIT, unixNow);
+    if (t->fromPhone) {
+        owe(m, t->id, appIdOf(t), MTC_FAILED, MT_ROUTING_ERR_MAX_RETRANSMIT);   // (1.47.1)
+        mtmPhoneRouting(m, appIdOf(t), MT_ROUTING_ERR_MAX_RETRANSMIT, unixNow);
+    }
     t->used = false;
 }
 static void expire(MtMesh* m, uint32_t nowMs, uint32_t unixNow) {
@@ -1601,6 +1657,7 @@ bool mtmTextWaits(const MtMesh* m, bool quickOnly) {         // (1.46)
     for (const auto& t : m->tx) if (t.used && t.d.portnum == MT_PORT_TEXT && !(quickOnly && mtmTxLate(&t))) return true;
     return false;
 }
+bool mtmTxSoon(const MtMesh* m, uint32_t nowMs, uint32_t withinMs) { return txDueEntry(m, nowMs + withinMs) != nullptr; }   // (1.47.1)
 bool mtmTxDue(const MtMesh* m, uint32_t nowMs) {
     if (ackFirst(m)) return txDueEntry(m, nowMs, true) != nullptr;
     if (m->everSent && nowMs - m->lastTxMs < MT_GAP_MS) return mtmAckDue(m, nowMs);   // (1.45.2) an ack goes at once
@@ -1684,7 +1741,18 @@ int mtmNextTx(MtMesh* m, uint32_t nowMs, uint32_t unixNow, uint8_t* frame, int c
                 if (r->nextHop) { r->nextHop = 0; m->routesDropped++; }
         }
         const uint8_t way = m->sealNextHop;
-        n = seal(m, t->to, t->id, t->wantAck, t->hopLimit, &t->d, frame, cap, t->ch, t->pki, nowMs);
+        // (1.47.1) a new packet id for this try, or the text's own (see MT_DM_AGAIN_FROM); the mark only where it fits
+        uint32_t air = t->id;
+        const bool room = t->pki && t->d.portnum == MT_PORT_TEXT && dataSize(&t->d) + MT_AGAIN_BYTES + MT_PKI_OVERHEAD <= MT_FRAME_MAX - MT_HEADER;
+        const MtNodeRec* peer = room ? nodeFind(m, t->to) : nullptr;
+        if (t->d.portnum == MT_PORT_ROUTING ? t->tries > 0 : t->wantAck && t->tries + 1 >= MT_AGAIN_FROM && t->tries > 0 && peer && peer->again) {
+            air = newId(m);
+            t->airId2 = t->airId;
+            t->airId = air;
+        }
+        t->marked = m->sealMark = room;
+        m->sealAgain = room && air != t->id ? t->id : 0;
+        n = seal(m, t->to, air, t->wantAck, t->hopLimit, &t->d, frame, cap, t->ch, t->pki, nowMs);
         t->tries++;
         t->hurry = false;
         t->lastTryMs = nowMs;
@@ -1696,7 +1764,9 @@ int mtmNextTx(MtMesh* m, uint32_t nowMs, uint32_t unixNow, uint8_t* frame, int c
             e->ch = t->ch;
             e->pki = t->pki;
             e->fromPhone = t->fromPhone;
-            e->ref = t->d.portnum == MT_PORT_ROUTING ? t->d.requestId : 0;
+            // (1.47.1) a text sent again: ref the id this packet went under; an acknowledgement is only its packet
+            if (t->d.portnum == MT_PORT_ROUTING) e->id = air;
+            e->ref = t->d.portnum == MT_PORT_ROUTING ? t->d.requestId : air != t->id ? air : 0;
         }
         MtChat* c = chatById(m, t->id);
         if (!t->wantAck) {
@@ -1911,7 +1981,7 @@ static void toPhone(MtMesh* m, const MtAir* a, const MtData* d, int rssi, float 
     p.sigOk = sigOk;
     p.d = *d;
     if (p.d.replyId)                                         // (1.46) an answer to a text whose id changed: the app's own id
-        for (const auto& k : m->done) if (k.used && k.fromPhone && k.id == p.d.replyId) p.d.replyId = k.appId;
+        for (const auto& k : m->done) if (k.used && k.id == p.d.replyId) p.d.replyId = k.appId;
     mtmPhonePush(m, &p);
 }
 
@@ -1973,6 +2043,7 @@ static void ackTo(MtMesh* m, uint32_t to, uint32_t requestId, uint32_t nowMs, ui
     PbW w;
     pbInit(&w, t->d.payload, sizeof(t->d.payload));
     pbU32(&w, 3, err, true);
+    if (again && m->rxMark) pbU32(&w, MT_AGAIN_FIELD, 1);     // (1.47.1) answered in kind: only a node that knows the mark is given it
     t->d.len = w.n;
     t->d.requestId = requestId;
     MtEvent* e = evAdd(m, MTE_ACK_DUE, t->nextMs, to, t->id);
@@ -2017,7 +2088,7 @@ static MtRx ownHeard(MtMesh* m, const MtAir* a, uint32_t unixNow, uint32_t nowMs
     }
     MtTx* t = txById(m, a->id);
     if (t && t->tries > 0 && t->to != MT_BROADCAST) {        // (1.39.1) for the log: a relay's copy can land in the ack's window
-        MtEvent* e = evAdd(m, MTE_OWN_HEARD, nowMs, a->relay, a->id);
+        MtEvent* e = evAdd(m, MTE_OWN_HEARD, nowMs, a->relay, t->d.portnum == MT_PORT_ROUTING ? a->id : t->id);   // (1.47.1: a text's own id)
         e->tryNo = (uint8_t)t->tries;
         e->ref = a->hopStart >= a->hopLimit ? (uint32_t)(a->hopStart - a->hopLimit) : 0;
         e->rssi = (int16_t)rssi;
@@ -2039,7 +2110,7 @@ static MtRx ownHeard(MtMesh* m, const MtAir* a, uint32_t unixNow, uint32_t nowMs
             e->tryNo = (uint8_t)t->tries;
             e->fromPhone = t->fromPhone;
             m->relayedDone++;
-            if (t->fromPhone) mtmPhoneRouting(m, appIdOf(t), MT_ROUTING_PORT_ERR_NONE, unixNow);
+            if (t->fromPhone) { owe(m, t->id, appIdOf(t), MTC_HEARD, 0); mtmPhoneRouting(m, appIdOf(t), MT_ROUTING_PORT_ERR_NONE, unixNow); }
         }
         const uint32_t notBefore = t->lastTryMs + MT_RELAYED_WAIT_MS + t->jitter;   // (its random part too: not in step)
         if ((int32_t)(t->nextMs - notBefore) < 0) t->nextMs = notBefore;
@@ -2134,11 +2205,14 @@ static int traceHop(MtMesh* m, const MtAir* a, const MtData* d, uint8_t ch, floa
     return mtAirEncode(&a2, out, cap);
 }
 
+static uint32_t dmKey(uint32_t from, uint32_t id) { const uint32_t k = from * 2654435761u ^ id; return k ? k : 1; }
 MtRx mtmOnFrame(MtMesh* m, const uint8_t* f, int n, int rssi, float snr, uint32_t nowMs, uint32_t unixNow) {
     MT_WORK(MtAir, a);                                        // (kept off the stack: about 260 bytes)
     MT_WORK(uint8_t[MT_FRAME_MAX], plain);
     MtData d;
     bool sigOk = false;                                      // (1.45) its signature verified
+    uint32_t airId = 0;                                      // (1.47.1) the packet's own id, when it is a text sent again
+    m->rxMark = false;
     const uint8_t* const air = f;                            // (1.46) as heard
     const int airN = n;
     if (!mtAirDecode(f, n, &a)) { m->rxBad++; return MTR_NOT_OURS; }
@@ -2182,6 +2256,16 @@ MtRx mtmOnFrame(MtMesh* m, const uint8_t* f, int n, int rssi, float snr, uint32_
         }
         if (!sigCheck(m, &a, &d, nowMs, &sigOk)) return MTR_REFUSED;   // (1.45)
         pki = true;
+        if (d.mark && d.portnum == MT_PORT_TEXT) {           // (1.47.1) a private text from a node that knows texts sent again
+            s->again = m->rxMark = true;
+            if (d.again && d.again != a.id) {                // another try of one: from here on it is that text
+                airId = a.id;
+                a.id = d.again;
+            }
+        } else if (d.portnum == MT_PORT_TEXT && dataSize(&d) + MT_AGAIN_BYTES + MT_PKI_OVERHEAD <= MT_FRAME_MAX - MT_HEADER)
+            s->again = false;                                // it would have fitted: an older version was put back there
+        d.mark = false;                                      // (not for the app)
+        d.again = 0;
         ch = s->heard || s->restored ? s->ch : 0;
         m->pkiReceived++;
     } else {
@@ -2207,6 +2291,16 @@ MtRx mtmOnFrame(MtMesh* m, const uint8_t* f, int n, int rssi, float snr, uint32_
     bool again = seenBefore(m, a.from, a.id);
     if (!again && a.id && d.portnum == MT_PORT_TEXT)         // (1.46) on the page already: heard long ago, or before a restart
         for (int i = 0; i < m->nChat; i++) again |= m->chat[i].from == a.from && m->chat[i].id == a.id;
+    if (a.to == m->myNum && d.portnum == MT_PORT_TEXT) {     // (1.47.1) and as long as its writer may try it
+        bool had = false;
+        const uint32_t key = dmKey(a.from, a.id);
+        for (const uint32_t k : m->dmKept) had |= k == key;
+        again |= had;
+        if (!had) {
+            m->dmKept[m->dmKeptAt] = key;
+            m->dmKeptAt = (uint8_t)((m->dmKeptAt + 1) % MT_DM_KEPT);
+        }
+    }
     if (again) {
         // (1.39) a copy of a direct message to this device: the sender did not hear the acknowledgement, so it goes again
         // (as a Meshtastic node does). Without this, one missed ack made a delivered message show as failed.
@@ -2217,6 +2311,7 @@ MtRx mtmOnFrame(MtMesh* m, const uint8_t* f, int n, int rssi, float snr, uint32_
             MtEvent* e = evAdd(m, MTE_DM_IN, nowMs, a.from, a.id);
             e->port = (uint8_t)d.portnum;
             e->copy = true;
+            e->ref = airId;                                  // (1.47.1)
             evWay(m, e, &a);
             e->pki = pki;
             e->ch = ch;
@@ -2253,6 +2348,7 @@ MtRx mtmOnFrame(MtMesh* m, const uint8_t* f, int n, int rssi, float snr, uint32_
     if (a.to == m->myNum && d.portnum == MT_PORT_TEXT) dmPeerAdd(m, a.from);   // (1.45.3) kept in the node list
     if (a.to == m->myNum && d.portnum != MT_PORT_ROUTING) {  // (1.39.1) for the log (acknowledgements: MTE_ACKED)
         MtEvent* e = evAdd(m, MTE_DM_IN, nowMs, a.from, a.id);
+        e->ref = airId;                                      // (1.47.1)
         evWay(m, e, &a);
         e->port = (uint8_t)d.portnum;
         e->pki = pki;
@@ -2316,6 +2412,7 @@ MtRx mtmOnFrame(MtMesh* m, const uint8_t* f, int n, int rssi, float snr, uint32_
                 keyArrived(m, a.from, nowMs);
             }
             r->hasUser = true;
+            r->again = u.again;                              // (1.47.1) also: no longer (an older version put back)
             if (m->askDue && m->askTo == a.from) m->askDue = false;   // (1.37) its name came first: no need to ask
             mtmCleanText((const uint8_t*)u.longName, (int)strlen(u.longName), r->longName, sizeof(r->longName));
             mtmCleanText((const uint8_t*)u.shortName, (int)strlen(u.shortName), r->shortName, sizeof(r->shortName));
@@ -2452,13 +2549,16 @@ MtRx mtmOnFrame(MtMesh* m, const uint8_t* f, int n, int rssi, float snr, uint32_
             t->used = false;
             res = MTR_ACK;
         } else if (t && t->tries > 0) {
-            if (t->fromPhone) d.requestId = appIdOf(t);      // (1.39) the app knows it by its own id
+            d.requestId = appIdOf(t);  // (1.39) the app knows it by its own id
             uint32_t err = 0;
+            bool mark = false;                               // (1.47.1)
             PbR pr;
             PbField fl;
             pbReader(&pr, d.payload, d.len);
             while (pbNext(&pr, &fl))
                 if (fl.field == 3 && fl.wireType == PB_VARINT) err = (uint32_t)fl.v;
+                else if (fl.field == MT_AGAIN_FIELD) mark = true;
+            if (t->marked && !err) r->again = mark;
             {
                 MtEvent* e = evAdd(m, err ? MTE_REFUSED : MTE_ACKED, nowMs, a.from, t->id);
                 e->err = err;
@@ -2479,8 +2579,16 @@ MtRx mtmOnFrame(MtMesh* m, const uint8_t* f, int n, int rssi, float snr, uint32_
                 evAdd(m, MTE_KEY_RETRY, nowMs, t->to, t->id)->ref = nid;
                 if (MtChat* c = chatById(m, t->id)) { c->id = nid; c->state = MTC_SENDING; }
                 t->heard = false;                            // (1.46) nobody has passed the new packet on yet
-                if (t->fromPhone && !t->appId) t->appId = t->id;
+                {   // (1.47.1) a text written here too: the app has it under the first id, or gets it under the new one
+                    const MtChat* c = chatById(m, nid);
+                    if (!t->appId && (t->fromPhone || (c && c->phoneHas))) t->appId = t->id;
+                    for (int i = 0; i < m->phoneN; i++) {
+                        MtPhonePacket* q = &m->phoneQ[(m->phoneHead + i) % MT_PHONEQ];
+                        if (!q->notice && q->d.portnum == MT_PORT_TEXT && q->from == m->myNum && q->id == t->id) q->id = nid;
+                    }
+                }
                 t->id = nid;
+                t->airId = t->airId2 = 0;
                 t->keyRetried = true;
                 t->tries = 0;
                 t->nextMs = nowMs + MT_KEY_RETRY_MS;
@@ -2492,6 +2600,7 @@ MtRx mtmOnFrame(MtMesh* m, const uint8_t* f, int n, int rssi, float snr, uint32_
                 MtChat* c = chatById(m, t->id);
                 if (c) { c->state = MTC_FAILED; c->why = refusedWhy(m, t->to, t->pki, err); }
                 refusedNotice(m, t->to, appIdOf(t), t->pki, err, unixNow);
+                owe(m, t->id, appIdOf(t), MTC_FAILED, err);
                 doneAdd(m, t, MTC_FAILED);
                 t->used = false;
             }
@@ -2513,19 +2622,22 @@ MtRx mtmOnFrame(MtMesh* m, const uint8_t* f, int n, int rssi, float snr, uint32_
             e->rssi = (int16_t)rssi;
             e->snr = (int8_t)lroundf(snr);
             e->fromPhone = k->fromPhone;
-            if (k->state != MTC_DELIVERED) {
+            if (k->state == MTC_DELIVERED) toApp = false;    // (1.47.1) told before (a second acknowledgement is a packet of its own now)
+            else {
                 MtChat* c = chatById(m, k->id);
                 if (err == 0) {
                     k->state = MTC_DELIVERED;
                     m->lateAcks++;
                     if (c) { c->state = MTC_DELIVERED; c->why = MTW_NONE; }
+                    owe(m, k->id, k->appId, MTC_DELIVERED, 0);
                 } else if (err != MT_ROUTING_ERR_MAX_RETRANSMIT) {
                     k->state = MTC_FAILED;
                     if (c) { c->state = MTC_FAILED; c->why = refusedWhy(m, k->to, k->pki, err); }
                     refusedNotice(m, k->to, k->appId, k->pki, err, unixNow);
+                    owe(m, k->id, k->appId, MTC_FAILED, err);
                 }
             }
-            if (k->fromPhone) d.requestId = k->appId;
+            d.requestId = k->appId;
             res = MTR_ACK;
         } else {                                             // (1.39.1) for the log: nothing waits for it
             MtEvent* e = evAdd(m, MTE_ACK_STRAY, nowMs, a.from, a.id);
