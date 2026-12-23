@@ -302,7 +302,7 @@ keyboard, so this module would not be listed.
    (or Settings → *Enable NightSignal background*). Switch on and **open nothing**: **the menu must answer the keys at once**, and the
    top line should show `M:0` within a few seconds. Then open NightSignal and press `i`: *Radio* says `on`. A red `M:-`, or a restart
    by itself: the last `start:` and `not started:` lines of `/meshtastic/log.txt` say why.
-2. From a NightSignal or stock Meshtastic node, send this one a **direct message**. Expect a beep (Evil's Settings, *Enable Sound*, must be on), the sender's name in the top line,
+2. From a NightSignal or stock Meshtastic node, send this one a **direct message**. Expect a beep (Evil's Settings, *Sound*, must be on), the sender's name in the top line,
    then `M:1`; and "delivered" on the sender.
 3. Open another tool that stays on its screen (File Manager, for example) and send a second one. Expect the beep and "delivered"
    again **while that tool is open**.
