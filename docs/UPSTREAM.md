@@ -26,8 +26,9 @@ taken: the phone app's part (no Bluetooth here), and the waiting of NightSignal'
 Nothing in the core changes what is sent, or when. 1.47.2's new log fields are not in the core but in NightSignal's `src/mtapp.cpp`, so
 they were written into `meshnode.cpp`: what kept the loop before a packet and while it was on the air (module docs, "The log of
 private texts"). **Not used here:** `wpToMe` (it only picks a mute for the waypoint's sound; waypoints make none here) and the
-phone app's version (no Bluetooth). **Not taken:** the Sound page, the mutes and `lib/cpcore/sound` (Evil has its own beeps; a
-`SOUND:` line is in `/wxconf.txt`, which this module never opens), and the battery part of 1.47.2 (Evil reads its own battery).
+phone app's version (no Bluetooth). **Written anew here** (this module's 1.4, `meshsound.cpp`, not in
+`core/`): the Sound page and the mutes, after `lib/cpcore/sound` but on Evil's settings and speaker; a bell always sounds, which it does not in NightSignal. **Not taken:**
+the `SOUND:` line of `/wxconf.txt` (this module never opens that file), and the battery part of 1.47.2 (Evil reads its own battery).
 
 **What 1.4 needed here.** One hunk of `core.patch` did not fit: `mtmOnFrame` is now a wrapper around `onFrame`. The hunk went to `onFrame`, and the
 wrapper's own `static MtAir` became a new `MT_WORK` (`WORK` in `core/scratch.cpp`: 6,928). The node's block grew by 272 bytes to 29,272. A turn needs 5,616

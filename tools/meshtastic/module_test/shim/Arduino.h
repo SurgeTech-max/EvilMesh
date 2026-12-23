@@ -37,7 +37,12 @@ class String {
   String substring(int a) const { return String(s.substr((size_t)a)); }
   String substring(int a, int b) const { return String(s.substr((size_t)a, (size_t)(b - a))); }
   float toFloat() const { return strtof(s.c_str(), nullptr); }
-  void trim() {}
+  void trim() { const char* w = " \t\r\n"; const size_t a = s.find_first_not_of(w); s = a == std::string::npos ? "" : s.substr(a, s.find_last_not_of(w) - a + 1); }
+  bool startsWith(const char* p) const { return s.compare(0, strlen(p), p) == 0; }
+  long toInt() const { return strtol(s.c_str(), nullptr, 10); }
+  explicit String(int v) : s(std::to_string(v)) {}
+  String& operator+=(const String& o) { s += o.s; return *this; }
+  friend bool operator==(const String& a, const char* b) { return a.s == b; }
   void reserve(size_t) {}
   int indexOf(const String& o, int from = 0) const { const size_t p = s.find(o.s, (size_t)from); return p == std::string::npos ? -1 : (int)p; }
   String& operator+=(char c) { s += c; return *this; }

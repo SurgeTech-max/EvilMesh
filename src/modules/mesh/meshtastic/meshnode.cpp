@@ -19,6 +19,7 @@
 #include "core/sha256.h"
 #include "core/x25519.h"
 #include "meshradio.h"
+#include "meshsound.h"
 #include "meshtastic.h"
 
 namespace evil {
@@ -952,7 +953,13 @@ static void onFrame(int n, int rssi, float snr) {
   N->chatMs = now;
   const MtNodeRec* from = mtmNode(M, c->from);
   if ((c->to == MT_BROADCAST && c->ch < MT_CHANNELS && M->chans.ch[c->ch].muted) || (from && (from->flags & MT_NF_MUTED))) return;
-  N->news = {c->to != MT_BROADCAST, c->bell, c->ch, c->from};
+  News w = {c->to != MT_BROADCAST, c->bell, c->ch, c->from, 0};
+  w.level = meshsound::level(w.priv, w.bell);
+  if (N->newsDue) {                                 // two before the sound is due: the newest is named, and the louder one is heard
+    w.bell |= N->news.bell;
+    if (N->news.level > w.level) w.level = N->news.level;
+  }
+  N->news = w;
   N->newsDue = true;
   N->newsMs = now;
 }

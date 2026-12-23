@@ -20,6 +20,7 @@
 #include "meshnode.h"
 #include "meshradio.h"
 #include "meshservice.h"
+#include "meshsound.h"
 #include "WiFi.h"
 #include "esp_system.h"
 #include "meshtastic.h"
@@ -33,7 +34,6 @@ bool cardLies = false;
 int wifiMode = 0, taskNow = 1;
 long stackSpare = 6000;
 esp_reset_reason_t resetReason = ESP_RST_POWERON;
-static int serviceOn = 0;                           // the switch in Settings (key mesh_service)
 static std::string wontOpen;                        // a file that is there but does not open for reading
 static uint32_t rnd = 12345;
 uint32_t esp_random() { rnd ^= rnd << 13; rnd ^= rnd >> 17; rnd ^= rnd << 5; return rnd; }
@@ -62,26 +62,43 @@ bool Storage::rename(const char* a, const char* b) { return !there(b) && ::renam
 static int slowOpens = 0; static uint32_t slowMs = 0;   // so many files take so long to open
 static uint32_t wroteMs = 0;                        // when a file was last opened to be written
 fs::File Storage::open(const char* p, const char* mode, bool) { if (strcmp(mode, "r")) wroteMs = simMs; if (slowOpens > 0) { slowOpens--; delay(slowMs); } if (wontOpen == p && !strcmp(mode, "r")) return fs::File(); return fs::File(fopen(at(p).c_str(), !strcmp(mode, "r") ? "rb" : !strcmp(mode, "a") ? "ab" : "wb")); }
-int Storage::cfgInt(const char* k, int def) { return !strcmp(k, "mesh_service") ? serviceOn : def; }
+bool Storage::readText(const char* p, String& out, size_t) { out = String(slurp(p)); return there(p); }
+bool Storage::writeText(const char* p, const String& s) { spill(p, s.c_str()); return true; }
+bool Storage::ensureParent(const char*) { mkdir(at("/evil").c_str(), 0700); mkdir(at("/evil/config").c_str(), 0700); return true; }
+// the settings: Evil's own code (src/core/storage.cpp), cut out by run.sh, on config.txt in the folder
+static Storage& s_storage = st;
+#include "cfg.inc"
+static const char* const CONFIG = "/evil/config/config.txt";
+static struct Switch { Switch& operator=(int v) { st.cfgLoad("mesh_service", String(v)); return *this; } } serviceOn;   // the switch in Settings
+static const bool cfgReady = (serviceOn = 0, st.cfgLoad("soundOn", String("1")), true);
+static void cfgRestart() {                          // what is only in memory is gone; the file is read as the kernel does
+  s_cfg.clear();
+  std::istringstream f(slurp(CONFIG)); std::string l;
+  while (std::getline(f, l)) { const size_t e = l.find('='); if (e != std::string::npos && e && l[0] != '#') st.cfgLoad(l.substr(0, e).c_str(), String(l.substr(e + 1))); }
+}
 int boardBattery() { return 80; }
 int boardGpsDefaultMode() { return 1; }
 static int beeps = 0;
 static void (*beepWait)() = nullptr;
-void boardBeep(uint16_t, uint16_t) { if (beepWait) beepWait(); beeps++; }
+static int speaker = 180;                           // its volume now
+static struct { int hz, ms, vol; } lastBeep;
+void boardBeep(uint16_t hz, uint16_t ms) { if (beepWait) beepWait(); beeps++; lastBeep = {hz, ms, speaker}; }
+void boardSetVolume(int v) { speaker = v; }
 
 // ---- the screen: what is written on it, by position; anything outside 240 x 135 is an error
 struct Screen : Display {
   std::map<std::pair<int, int>, std::string> txt;
   int16_t width() const override { return 240; }
   int16_t height() const override { return 135; }
-  void clear(Color) override { txt.clear(); }
+  int icons = 0;                                    // crossed speakers: nothing else here draws upright lines
+  void clear(Color) override { txt.clear(); icons = 0; }
   void in(int x, int y, int w, int h) { CHECK(x >= 0 && y >= 0 && x + w <= 240 && y + h <= 135, "drawn at %d,%d %dx%d", x, y, w, h); }
   void fillRect(int x, int y, int w, int h, Color) override { in(x, y, w, h); }
   void drawRect(int x, int y, int w, int h, Color) override { in(x, y, w, h); }
   void drawLine(int a, int b, int c, int d, Color) override { in(a, b, 1, 1); in(c, d, 1, 1); }
   void drawPixel(int, int, Color) override {}
   void drawFastHLine(int x, int y, int w, Color) override { in(x, y, w, 1); }
-  void drawFastVLine(int, int, int, Color) override {}
+  void drawFastVLine(int x, int y, int h, Color) override { in(x, y, 1, h); icons += h == 9; }
   void drawRoundRect(int, int, int, int, int, Color) override {}
   void fillRoundRect(int, int, int, int, int, Color) override {}
   void drawCircle(int, int, int, Color) override {}

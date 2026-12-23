@@ -107,7 +107,7 @@ int main(int, char** argv) {
   CHECK(keyFile.size() == 16 && nvsKey.size() == 32);
   const std::string key1 = slurp(kp), nvs1 = nvsKey;
   CHECK(key1.size() == 70 && key1.compare(0, 5, "PRIV:") == 0);
-  step(Nav::NONE, 'i'); CHECK(scr.has("NIGHTSIGNAL 1.3.6") && scr.has("on, 0 keys") && scr.has("US LongFast 906.875"));
+  step(Nav::NONE, 'i'); CHECK(scr.has("NIGHTSIGNAL 1.4") && scr.has("on, 0 keys") && scr.has("US LongFast 906.875"));
   step(Nav::BACK);
   closeIt();
   nvsKey.clear();                                   // 2. a full flash wiped the Cardputer's own copy
@@ -308,6 +308,66 @@ int main(int, char** argv) {
     step(Nav::BACK); step(Nav::UP); while (!scr.has("CHANNEL 0")) { step(Nav::BACK); step(Nav::UP); step(Nav::SELECT); step(); }
     const uint32_t asked = m->path.id; step(Nav::NONE, 'h'); step(); CHECK(scr.has("CHANNEL 0") && m->path.id == asked && !scr.has("path test"));
     closeIt(); meshservice::toolEnds(); background(60000); }
+  // 14d. the beep: how loud, and which messages make none (NightGlass 1.48); at both places it comes from
+  { const char* const BELL = "help\a";
+    const auto cfg = [](const char* k, int v) { storage().cfgSetInt(k, v); };
+    const auto one = [&](bool open, uint32_t to, const char* t) {   // a message comes: how loud was its beep (0: none)?
+      if (open) run(8000); else background(8000);
+      const int b = beeps, un = meshservice::unread(); lastBeep = {};
+      mtmSendText(&P, t, to, simMs, 0, 0);
+      bool told = false;
+      for (int i = 0; i < 2000; i++) { if (open) { step(); told |= scr.has("new from Peer"); } else { background(10, i % 2); if (const char* s = meshservice::banner()) told |= strstr(s, "new from Peer") != nullptr; } }
+      CHECK(told && meshservice::unread() == un + 1, "a message without its banner or its count (%d, %d)", told, meshservice::unread() - un);
+      CHECK(speaker == storage().cfgInt("volume", 180), "Evil's volume was not given back: %d", speaker);
+      if (beeps == b) { CHECK(open || meshservice::bannerMuted()); return 0; }
+      CHECK(beeps == b + 1 && lastBeep.hz == (strchr(t, 7) ? 2700 : 1900) && lastBeep.ms == (strchr(t, 7) ? 700 : 100) && (open || !meshservice::bannerMuted()));
+      return lastBeep.vol; };
+    const struct { int evil, vol, all, pub, priv, atPublic, atPrivate; } T[] = {
+      {1, 4, 0, 0, 0, 180, 180}, {1, 2, 0, 0, 0, 90, 90}, {1, 0, 0, 0, 0, 0, 0}, {1, 4, 1, 0, 0, 0, 0}, {1, 4, 0, 1, 0, 0, 180}, {1, 4, 0, 0, 1, 180, 0},
+      {1, 1, 0, 1, 1, 0, 0}, {0, 4, 0, 0, 0, 0, 0}, {1, 9, 0, 0, 0, 180, 180}};
+    for (int open = 0; open < 2; open++) {
+      if (open) { meshservice::toolStarts("NightSignal", 0, 8); CHECK(openIt()); step(Nav::NONE, 'i'); }   // (a page where nothing is read)
+      for (auto& t : T) {
+        cfg("soundOn", t.evil); cfg("mesh_volume", t.vol); cfg("mesh_mute_all", t.all); cfg("mesh_mute_public", t.pub); cfg("mesh_mute_private", t.priv);
+        const int a = one(open, MT_BROADCAST, "to all"), b = one(open, us, "to you"), c = one(open, MT_BROADCAST, BELL), d = one(open, us, BELL);
+        CHECK(a == t.atPublic && b == t.atPrivate, "row %d, open %d: %d and %d", (int)(&t - T), open, a, b);
+        CHECK(c == 255 && d == 255, "an urgent one was not at full volume: row %d, open %d: %d and %d", (int)(&t - T), open, c, d);
+        for (int i = 0; i < meshnode::mesh()->nChat; i++) meshnode::mesh()->chat[i].unread = false;
+      }
+      if (open) { closeIt(); meshservice::toolEnds(); }
+    }
+    // two before the sound is due: neither an urgent nor a sounding one is lost behind a later one that is muted
+    cfg("mesh_volume", 4); cfg("mesh_mute_public", 1); cfg("mesh_mute_private", 0);
+    for (const char* first : {BELL, "sounds"}) {
+      background(20000); lastBeep = {}; const int b = beeps;
+      std::vector<Frame> f;
+      for (int k = 0; k < 2; k++) { mtmSendText(&P, k ? "muted" : first, k ? MT_BROADCAST : us, simMs, 0, 0); uint8_t x[256]; int n = 0; for (int i = 0; i < 900 && n <= 0; i++) { simMs += 10; n = mtmNextTx(&P, simMs, 0, x, sizeof(x)); } CHECK(n > 0); f.push_back({{x, x + n}, 0}); }
+      for (auto& x : f) { x.at = simMs; toUs.push_back(x); }
+      background(8000); CHECK(beeps == b + 1 && lastBeep.vol == (*first == 'h' ? 255 : 180) && lastBeep.hz == (*first == 'h' ? 2700 : 1900), "%d beeps, volume %d", beeps - b, lastBeep.vol); }
+    // the page: what its keys change is on the card, among Evil's other settings, and is there after a restart
+    for (const char* k : {"mesh_mute_all", "mesh_mute_public", "mesh_mute_private"}) cfg(k, 0);
+    spill(CONFIG, "# mine\nvolume=100\nsoundOn=1\nmesh_service=1\nstartupImage=/a=b.jpg\n"); cfgRestart();
+    meshservice::toolStarts("NightSignal", 0, 8); CHECK(openIt()); step(); CHECK(!scr.icons && !scr.has("no sound"));
+    step(Nav::NONE, 'v'); step(); CHECK(scr.has("SOUND") && scr.has("4 of 4") && !scr.has("Evil's own sound is off"));
+    int b = beeps; step(Nav::RIGHT); CHECK(beeps == b); step(Nav::LEFT); CHECK(beeps == b + 1 && lastBeep.vol == 70); step(Nav::LEFT); CHECK(lastBeep.vol == 50);
+    run(300); CHECK(speaker == 100); step(Nav::SELECT); step(); CHECK(beeps == b + 3 && scr.has("2 of 4"));
+    step(Nav::DOWN); step(Nav::DOWN); step(Nav::SELECT); step(); CHECK(scr.has("ON") && scr.has("Muted messages still show"));
+    step(Nav::BACK); step(); CHECK(scr.icons == 1 && scr.has("no sound") && scr.has("v=sound"));
+    CHECK(slurp(CONFIG) == "# mine\nvolume=100\nsoundOn=1\nmesh_service=1\nstartupImage=/a=b.jpg\nmesh_volume=2\nmesh_mute_public=1\n", "%s", slurp(CONFIG).c_str());
+    closeIt(); meshservice::toolEnds(); meshnode::stop();
+    cfgRestart(); meshservice::begin(); background(60000); CHECK(meshservice::running());
+    CHECK(one(false, MT_BROADCAST, "to all") == 0 && one(false, us, "to you") == 50 && one(false, MT_BROADCAST, BELL) == 255);
+    meshservice::toolStarts("NightSignal", 0, 8); CHECK(openIt()); step(Nav::NONE, 'i'); step(Nav::NONE, 'v'); step(); CHECK(scr.has("2 of 4") && scr.has("ON"));
+    step(Nav::DOWN); step(Nav::SELECT); CHECK(slurp(CONFIG).find("mesh_mute_all=1\n") != std::string::npos); b = beeps; step(Nav::LEFT); CHECK(beeps == b);   // muted: not heard here either
+    step(Nav::BACK); step(); CHECK(scr.has("NIGHTSIGNAL 1.4")); step(Nav::BACK); step(); CHECK(scr.has("Enter=open"));   // back the way it came
+    cfg("mesh_mute_all", 0); step(Nav::DOWN); step(Nav::UP); while (!scr.has("CHANNEL 0")) { step(Nav::UP); step(Nav::SELECT); step(); if (!scr.has("CHANNEL 0")) step(Nav::BACK); } CHECK(scr.icons == 1);
+    step(Nav::NONE, 'v'); cfg("soundOn", 0); step(); step(Nav::UP); step(); CHECK(scr.has("Evil's own sound is off")); step(Nav::BACK); step(); CHECK(scr.has("CHANNEL 0"));
+    for (const char* k : {"mesh_mute_all", "mesh_mute_public"}) cfg(k, 0);
+    cfg("soundOn", 1); cfg("mesh_volume", 4); step(Nav::NONE, 'x'); step(); CHECK(!scr.icons); closeIt(); meshservice::toolEnds();
+    // a tool closes the node while the beep sounds: the speaker is given back all the same
+    mtmSendText(&P, BELL, us, simMs, 0, 0); b = beeps; for (int i = 0; i < 3000 && beeps == b; i++) background(10);
+    meshsound::beep(20, false); CHECK(speaker == 255, "an urgent one turned down by the next"); background(200); CHECK(speaker == 255);
+    CHECK(speaker == 255); CHECK(meshservice::toolStarts("Big", 0, 200)); background(900, true); CHECK(speaker == 100, "left at %d", speaker); meshservice::toolEnds(); background(12000); CHECK(meshservice::running()); }
   const std::string logBefore = serialLog;
   // 15. a list on the card that does not open is not replaced by a shorter one
   { const std::string l = slurp("/meshtastic/nodes.txt"); CHECK(count(l, "\n") > MT_NODES + 20); wontOpen = "/meshtastic/nodes.txt"; serialLog.clear();

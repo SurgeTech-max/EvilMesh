@@ -11,6 +11,7 @@
 #include "meshnode.h"
 #include "meshradio.h"
 #include "meshservice.h"
+#include "meshsound.h"
 
 namespace evil {
 
@@ -25,9 +26,10 @@ struct Conv { int v; uint32_t who; };
 struct Pages { Older o; OlderFile file; fs::File f; MtChat chat; char oldest[48]; bool first; };
 
 struct MeshtasticModule::Screens {
-  enum Page { LIST, CONV, NODES, INFO, OLDER, PATH } page = LIST, back = LIST;
+  enum Page { LIST, CONV, NODES, INFO, OLDER, PATH, SOUND } page = LIST, back = LIST, soundBack = LIST;
   Conv sel = {0, 0}, cur = {0, 0};                  // the row chosen on the list; the conversation open
   int scroll = 0, topScroll = 0, nodeSel = 0;
+  int soundSel = 0;
   char find[14] = "";                               // typed on the node list: only names or numbers with it are listed
   bool composing = false;
   char draft[MT_TEXT_MAX + 1] = "";
@@ -120,6 +122,7 @@ struct MeshtasticModule::Screens {
     if (!meshradio::up()) { snprintf(right, sizeof(right), "%s", meshradio::why()); col = RD; }
     else snprintf(right, sizeof(right), "%d node%s heard", M->nNodes, M->nNodes == 1 ? "" : "s");
     header("NIGHTSIGNAL", right, col);
+    if (meshsound::silenced()) meshsound::icon(g, 78, 1, OR);   // why nothing beeped
     Conv c[CONVS];
     const int n = convs(c), at = rowOf(c, n, sel), rows = 5, rh = 22, y0 = 15, top = at < rows ? 0 : at - rows + 1;
     sel = c[at];
@@ -139,6 +142,7 @@ struct MeshtasticModule::Screens {
       tag(priv ? (key ? "private" : "no key yet") : mtChOpen(&M->chans, v.v) ? "public" : "own key", key ? GR : DIM);
       const MtNodeRec* r = priv ? mtmNode(M, v.who) : nullptr;
       if (priv ? r && (r->flags & MT_NF_MUTED) : M->chans.ch[v.v].muted) tag("muted", DIM);
+      else if (!meshsound::level(priv, false)) tag("no sound", DIM);   // by the Sound page
       if (unread) { char t[12]; snprintf(t, sizeof(t), "%d new", unread); tag(t, OR); }
       char nm[48];
       if (priv) mtmNodeName(M, v.who, nm, sizeof(nm)); else snprintf(nm, sizeof(nm), "%d %s", v.v, chName(v.v));
@@ -166,7 +170,7 @@ struct MeshtasticModule::Screens {
     if (top > 0) g.fillTriangle(235, 18, 239, 18, 237, 15, DIM);
     if (top + rows < n) g.fillTriangle(235, 121, 239, 121, 237, 124, DIM);
     if (n < rows) put(6, y0 + n * rh + 4, DIM, "n = write to one person");
-    footer("Enter=open  n=new  i=info  ESC=menu");
+    footer("Enter=open n=new i=info v=sound ESC");
   }
 
   // ---- one conversation
@@ -225,8 +229,10 @@ struct MeshtasticModule::Screens {
     if (!meshradio::up()) { right = meshradio::why(); col = RD; }
     if (priv) { mtmNodeName(M, cur.who, nm, sizeof(nm)); snprintf(title, sizeof(title), "%s: %s", key ? "PRIVATE" : "DIRECT", nm); }
     else snprintf(title, sizeof(title), "CHANNEL %d %s", cur.v, chName(cur.v));
-    title[37 - (int)strlen(right)] = 0;
+    const bool quiet = !meshsound::level(priv, false);
+    title[37 - (int)strlen(right) - 2 * quiet] = 0;
     header(title, right, col);
+    if (quiet) meshsound::icon(g, g.width() - 6 - 6 * (int)strlen(right) - 14, 1, OR);
     const int wide = 36, rows = (composing ? 9 : 13) - priv, top = 16 + 8 * priv;   // (the last two columns are the padlock's and the tick's)
     if (priv) {                                     // is it on the air?
       bool lately;
@@ -446,7 +452,38 @@ struct MeshtasticModule::Screens {
     if (M->pkiOn) row("Private", GR, "on, %d keys", nk); else row("Private", DIM, "%s", meshnode::privateNote());
     row("Position", meshnode::sharing() ? YE : GR, "%s", !meshnode::sharing() ? "not shared" : M->hasFix ? "shared (about 3 km)" : "shared, no fix yet");
     row("Clock", DIM, "%s", meshnode::clockKnown() ? "set" : "not known yet");
-    footer("ESC = back");
+    footer("v=sound  ESC=back");
+  }
+
+  // ---- how loud the beep is, and which messages make none (NightSignal's Sound page)
+  void drawSound() {
+    header("SOUND", "", DIM);
+    static const char* const NAMES[] = {"Volume", "Mute all", "Mute public", "Mute private"};
+    static const char* const WHAT[] = {"", "every message", "channels", "texts to you alone"};
+    const int vol = meshsound::volume();
+    const bool all = meshsound::muted(meshsound::ALL);
+    for (int i = 0; i < 4; i++) {
+      const int y = 20 + i * 14;
+      const Color bg = i == soundSel ? HL : BG;
+      if (bg == HL) g.fillRect(2, y - 3, g.width() - 4, 13, HL);
+      put(6, y, i == soundSel ? WHT : DIM, NAMES[i], bg);
+      if (i == 0) {
+        for (int b = 0; b < meshsound::STEPS; b++) {
+          const int h = 3 + 2 * b;
+          if (b < vol) g.fillRect(90 + b * 7, y + 8 - h, 5, h, all ? DIM : GR); else g.drawRect(90 + b * 7, y + 8 - h, 5, h, DIM);
+        }
+        if (vol) putf(126, y, WHT, bg, "%d of %d", vol, meshsound::STEPS); else put(126, y, OR, "OFF", bg);
+      } else {
+        const bool on = meshsound::muted((meshsound::Mute)(i - 1));
+        put(90, y, on ? OR : DIM, on ? "ON" : "off", bg);
+        put(120, y, DIM, WHAT[i], bg);
+      }
+    }
+    put(6, 80, GR, "Urgent: always, at full volume.");
+    if (meshsound::evilOff()) { put(6, 92, OR, "Evil's own sound is off, so only urgent"); put(6, 102, OR, "ones beep. Evil's Settings: Sound."); }
+    else put(6, 92, DIM, meshsound::silenced() ? "Muted messages still show and count." : "4 of 4 is Evil's own volume.");
+    if (!storage().sdOk()) put(6, 114, OR, "No SD card: lost at the next restart.");
+    footer(soundSel ? ";.=move ,/=vol Enter=switch ESC=back" : ";.=move ,/=volume Enter=hear ESC=back");
   }
 
   // ---- the path test (h in a private conversation): Meshtastic's own traceroute, asked once
@@ -524,11 +561,13 @@ struct MeshtasticModule::Screens {
     else if (page == NODES) drawNodes();
     else if (page == INFO) drawInfo();
     else if (page == PATH) drawPath();
+    else if (page == SOUND) drawSound();
     else drawOlder();
   }
 
   // ---- keys
   void openInfo() { back = page; page = INFO; meshnode::printStatus("info"); }
+  void openSound() { soundBack = page; page = SOUND; soundSel = 0; }
   void openNodes() { back = page; page = NODES; nodeSel = 0; find[0] = 0; }
   void typing(bool on) { composing = on; board().input->setTextMode(on); }   // (the arrow keys are letters while writing)
   void compose() {                                  // what was typed and not sent is still there, but only for whom it was meant
@@ -563,6 +602,7 @@ struct MeshtasticModule::Screens {
     else if (nav == Nav::DOWN) sel = c[(at + 1) % n];
     else if (k == 'n') openNodes();
     else if (k == 'i') openInfo();
+    else if (k == 'v') openSound();
   }
   void keysWriting(Nav nav, char k) {
     size_t n = strlen(draft);
@@ -578,6 +618,7 @@ struct MeshtasticModule::Screens {
     else if (nav == Nav::DOWN) scroll--;
     else if (k == 'n') openNodes();
     else if (k == 'i') openInfo();
+    else if (k == 'v') openSound();
     else if ((k == 'h' || k == 'H') && cur.v == PRIV) openPath();
     else if (k == 'p') {                            // the next conversation of the list
       Conv c[CONVS];
@@ -604,6 +645,18 @@ struct MeshtasticModule::Screens {
     if (nav == Nav::BACK) page = CONV;
     else if (nav == Nav::SELECT && !(M->path.state == MTPA_ASKED && M->path.to == cur.who)) pathAsk();
   }
+  void keysSound(Nav nav) {
+    const int vol = meshsound::volume();
+    if (nav == Nav::BACK) page = soundBack;
+    else if (nav == Nav::UP) soundSel = (soundSel + 3) % 4;
+    else if (nav == Nav::DOWN) soundSel = (soundSel + 1) % 4;
+    else if ((nav == Nav::LEFT && vol > 0) || (nav == Nav::RIGHT && vol < meshsound::STEPS)) {
+      soundSel = 0;
+      meshsound::setVolume(vol + (nav == Nav::LEFT ? -1 : 1));
+      meshsound::beep(meshsound::noticeLevel(), false);   // how loud that is
+    } else if (nav == Nav::SELECT && soundSel == 0) meshsound::beep(meshsound::noticeLevel(), false);
+    else if (nav == Nav::SELECT) { const meshsound::Mute m = (meshsound::Mute)(soundSel - 1); meshsound::setMuted(m, !meshsound::muted(m)); }
+  }
   void keysOlder(Nav nav) {
     if (nav == Nav::BACK) closeOlder();
     else if (nav == Nav::UP && !old->first) {
@@ -618,7 +671,7 @@ struct MeshtasticModule::Screens {
   void news() {
     meshnode::News w;
     if (meshnode::takeNews(&w)) {
-      boardBeep(w.bell ? 2700 : 1900, w.bell ? 700 : 100);
+      meshsound::beep(w.level, w.bell);
       newsAt = w.priv ? Conv{PRIV, w.from} : Conv{w.ch, 0};
       if (page != CONV || scroll || cur.v != newsAt.v || cur.who != newsAt.who) {
         char nm[40], t[56];
@@ -681,6 +734,8 @@ Tick MeshtasticModule::loop(Context& ctx) {
     else if (s.page == Screens::NODES) s.keysNodes(nav, k);
     else if (s.page == Screens::OLDER) s.keysOlder(nav);
     else if (s.page == Screens::PATH) s.keysPath(nav);
+    else if (s.page == Screens::SOUND) s.keysSound(nav);
+    else if (k == 'v') s.openSound();
     else if (nav == Nav::BACK || k == 'i') s.page = s.back;
   }
   if (s.redraw || millis() - s.drawnMs >= 1000) s.draw();

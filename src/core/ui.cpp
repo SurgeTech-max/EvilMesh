@@ -1,5 +1,6 @@
 #include "storage.h"
 #include "../modules/mesh/meshtastic/meshservice.h"
+#include "../modules/mesh/meshtastic/meshsound.h"
 #include "theme.h"
 #include "ui.h"
 #include "layout.h"
@@ -125,6 +126,13 @@ void drawTaskbar(Display& d) {
 
   if (const char* news = meshservice::banner()) {        // a message came: in place of the fields, for a few seconds
     d.setText(color::Yellow, tbBg, sc);
+#ifndef EVIL_LITE
+    if (meshservice::bannerMuted()) {                   // it made no sound, by NightSignal's Sound page or Evil's own switch
+      meshsound::icon(d, X(5), 0, color::Yellow);
+      d.text(X(19), ty, news);
+      return;
+    }
+#endif
     d.text(X(5), ty, news);
     return;
   }
@@ -195,7 +203,7 @@ bool drawTaskbarIfChanged(Display& d) {
   char ms[8] = ""; bool msAlert, msNew;
   meshservice::taskbar(ms, sizeof(ms), &msAlert, &msNew);
   for (const char* p = ms; *p; p++) sig = sig * 31u + (uint8_t)*p;
-  if (const char* news = meshservice::banner()) for (; *news; news++) sig = sig * 31u + (uint8_t)*news;
+  if (const char* news = meshservice::banner()) { sig += meshservice::bannerMuted(); for (; *news; news++) sig = sig * 31u + (uint8_t)*news; }
   if (sig == lastSig) return false;
   lastSig = sig;
   drawTaskbar(d);

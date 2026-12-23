@@ -11,6 +11,7 @@
 #include "../../../core/storage.h"
 #include "meshnode.h"
 #include "meshradio.h"
+#include "meshsound.h"
 #include "meshtastic.h"
 
 namespace evil {
@@ -41,7 +42,7 @@ static int s_tools = 0;                             // tools open now (one start
 static const char* s_blocked = nullptr;
 static uint32_t s_checkMs = 0, s_tryMs = 0, s_bannerMs = 0;
 static char s_banner[40] = "";
-static bool s_bannerSeen = false;
+static bool s_bannerSeen = false, s_bannerMuted = false;
 static TaskHandle_t s_task = nullptr;
 
 // A start that ends in a crash must not repeat at every power-on: the mark survives a reset and is taken away once the
@@ -207,10 +208,11 @@ static void news() {
   meshnode::News w;
   if (s_viewing || !meshnode::takeNews(&w)) return;
   meshnode::Step step("the beep");
-  boardBeep(w.bell ? 2700 : 1900, w.bell ? 700 : 100);
+  meshsound::beep(w.level, w.bell);
   char nm[40];
   mtmNodeName(meshnode::mesh(), w.from, nm, sizeof(nm));
-  snprintf(s_banner, sizeof(s_banner), "NightSignal: new from %.16s", nm);
+  s_bannerMuted = !w.level;
+  snprintf(s_banner, sizeof(s_banner), "NightSignal: new from %.*s", s_bannerMuted ? 14 : 16, nm);   // (room for the crossed speaker)
   s_bannerSeen = false;                             // (its seconds count from when it is first seen)
 }
 
@@ -224,6 +226,7 @@ static void onceASecond() {
       stopNode("memory is short");
       s_tryMs = millis();
       snprintf(s_banner, sizeof(s_banner), "NightSignal paused: memory is short");
+      s_bannerMuted = false;
       s_bannerSeen = false;
     }
     return;
@@ -254,6 +257,7 @@ static void turn(bool waitForAck) {
 }
 
 void pump() {
+  meshsound::tick();
   if (s_inPump || !roomOnStack()) return;            // (deep only in a serial command given inside another screen)
   s_inPump = true;
   if (s_going) goOn();
@@ -265,7 +269,9 @@ void pump() {
 // Tools that wait in loops of their own ask the keyboard there, so the node gets its turn too: on the main task only, and
 // only if the stack has room below the tool.
 void pumpFromInput() {
-  if (!running() || s_inPump || s_viewing || xTaskGetCurrentTaskHandle() != s_task) return;
+  if (xTaskGetCurrentTaskHandle() != s_task) return;
+  meshsound::tick();                                // (also when the node has just been stopped)
+  if (!running() || s_inPump || s_viewing) return;
   if (!roomOnStack()) return;
   s_inPump = true;
   turn(false);
@@ -360,6 +366,8 @@ const char* banner() {
   if (millis() - s_bannerMs >= 5000) { s_banner[0] = 0; return nullptr; }
   return s_banner;
 }
+
+bool bannerMuted() { return s_bannerMuted; }
 
 }  // namespace meshservice
 }  // namespace evil

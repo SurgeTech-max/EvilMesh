@@ -1,9 +1,9 @@
 # NightSignal, as an Evil module
 
-NightSignal 1.3.6 for the Cap LoRa-1262 on the Cardputer-Adv: menu **Mesh / Comms → NightSignal**. It speaks Meshtastic on the air,
+NightSignal 1.4 for the Cap LoRa-1262 on the Cardputer-Adv: menu **Mesh / Comms → NightSignal**. It speaks Meshtastic on the air,
 unchanged, with stock Meshtastic nodes and with NightSignal and NightGlass.
 
-**1.3 froze a real Cardputer at power-on. 1.3.1 is the fix, 1.3.2 corrects its stack check, 1.3.3 brings a newer message core. 1.3.3 started well on a real device and later froze among Evil's tools; 1.3.4 closes what was open there (see "Tools and the service"), 1.3.5 brings the core of NightSignal 1.3, and 1.3.6 that of 1.4 with last heard and the path test. None of these three has been tried on a device yet:** it builds, and the
+**1.3 froze a real Cardputer at power-on. 1.3.1 is the fix, 1.3.2 corrects its stack check, 1.3.3 brings a newer message core. 1.3.3 started well on a real device and later froze among Evil's tools; 1.3.4 closes what was open there (see "Tools and the service"), 1.3.5 brings the core of NightSignal 1.3, and 1.3.6 that of 1.4 with last heard and the path test (that is the standalone 1.4; this module's own 1.4 adds the volume and the mutes). Neither these four nor 1.4 have been tried on a device yet:** it builds, and the
 computer-side tests pass on macOS and Linux, now with the radio code and RadioLib on a simulated chip.
 
 ## What it does
@@ -20,6 +20,7 @@ computer-side tests pass on macOS and Linux, now with the radio code and RadioLi
 | `r` / `+` | reply to / thumbs up for the newest message |
 | `p` | next conversation |
 | `h` | in a private conversation: path test (below) |
+| `v` | on the list, in a conversation, on the status page: Sound, the volume and the mutes (below) |
 | `;` `.` | up, down; `;` at the top opens older messages from the card |
 | Tab | the message just announced |
 | ESC | back; on the first page, leave |
@@ -40,6 +41,27 @@ From NightGlass 1.49, through NightSignal 1.4, for a private text that gets no c
 - One question can get lost: ask again before you take the other one for switched off. Enter asks again, at the earliest after 30 seconds. ESC leaves, and the
   question goes on.
 - **It is not private:** others on that channel can see who asks for whom. It is only sent when you press `h` or Enter, once, and never holds up a text.
+
+## Sound: how loud, and which messages make none (1.4)
+
+From NightGlass 1.48. `v` opens the page: `,` `/` set the volume, `;` `.` choose a row, Enter switches it. The same settings hold for the beep in the background
+and with NightSignal open. Each change goes to `/evil/config/config.txt` at once:
+
+| Key | Values | To start with |
+|---|---|---|
+| `mesh_volume` | 0 (off) to 4. 4 is Evil's own volume (*Set Startup Volume*); each step down has half the sound | 4 |
+| `mesh_mute_all` | 1: no ordinary message beeps | 0 |
+| `mesh_mute_public` | 1: none on a channel | 0 |
+| `mesh_mute_private` | 1: none to you alone | 0 |
+
+- **Evil's own Sound switch stands above them** (Settings, *Enable / Disable Sound*, key `soundOn`). Off, only urgent messages beep, and the page says so. **It is
+  off in the `config.txt` that comes with Evil, and off if the key is missing.** Before 1.4 NightSignal beeped all the same.
+- **An urgent message always sounds, at the speaker's full volume,** over every mute here and over Evil's switch. Urgent is what Meshtastic marks so: a text with a
+  bell character, or an alert. **Anyone on a public channel can send one.** In NightGlass a bell follows the mutes; here it was asked for otherwise.
+- **Channels and nodes muted for themselves** (in NightSignal or the phone app) stay quite silent, urgent or not, and show no banner, as before.
+- **A muted message still shows**: its banner, with a crossed speaker, and the `M:` count. The crossed speaker also stands at the top of the list and of a
+  conversation that is muted, and the list says "no sound".
+- The speaker has one volume for all of Evil. NightSignal sets it for its beep and gives Evil's back when the beep is over (0.2 s, urgent 0.8 s).
 
 ## Past a second relay (1.3.3)
 
@@ -62,7 +84,7 @@ second relay. From NightGlass 1.47.1, through NightSignal 1.2.1:
   makes the key and stays on afterwards. The menu entry only shows the screens over the running service.
 - **On/off:** Settings → *Disable / Enable NightSignal background* (key `mesh_service` in `/evil/config/config.txt`), kept across
   restarts. Off, it runs only while its screens are open.
-- **A message** beeps in any tool. The menu's top line shows who sent it for 5 seconds, then `M:3` = 3 unread. A red `M:-` means
+- **A message** beeps in any tool (unless muted: "Sound" above). The menu's top line shows who sent it for 5 seconds, then `M:3` = 3 unread. A red `M:-` means
   it is **not listening**. A text is on the card about 2 seconds after it came.
 
 It does not listen, and says so with `M:-`, in these cases:
@@ -106,7 +128,7 @@ watchdog, so the device just stands still. Which of these the real device met is
 
 **Where it stopped** is in `/meshtastic/log.txt`, each line written before the thing it names (also on serial, `[NightSignal]`):
 
-    start: power-on, version 1.3.6, … KB free
+    start: power-on, version 1.4, … KB free
     start: GPS port opened
     start: radio init
     start: radio up
@@ -196,8 +218,8 @@ When the service stops, the radio chip is left in standby. The standalone NightS
 
 | | Evil alone | NightSignal 1.2 | Now | |
 |---|---|---|---|---|
-| App image | 3,979,888 | 4,078,272 | 3,567,008 | 627,296 left in the 4 MB slot |
-| Static RAM | 137,596 | 138,580 | 125,092 | 13,488 bytes less than in 1.2, which go to the heap |
+| App image | 3,979,888 | 4,078,272 | 3,568,752 | 625,552 left in the 4 MB slot |
+| Static RAM | 137,596 | 138,580 | 125,100 | 13,480 bytes less than in 1.2, which go to the heap |
 
 **Free memory at the menu: counted, not measured.** 90 and 59 KB are the figures in Evil's own source comments; the rest is added up
 from the builds and the structures.
@@ -251,7 +273,7 @@ null source. Nothing changes on the radio. The tests patch a copy.
 | `relay_stress` | relaying rules in simulated meshes |
 | `dm_model` | delivery of direct messages |
 | `phone_check` | packets read with Meshtastic's own classes, over the phone protocol without Bluetooth |
-| `module_test` | this module's keys, screens and files, with a second node in place of the radio; and the service with no screen open: receiving, acknowledging, storing, start at power-on, giving way to tools. `boot_test`: the start with the real radio code and RadioLib, on a chip whose BUSY line sticks (at once, half-way, after a send, later), that is silent or slow; a slow card; long files; a wait that never ends; tools opened at any moment; the log's lines and its full buffer; last heard and the path test, with and without an answer. It asserts how long the main loop stands still |
+| `module_test` | this module's keys, screens and files, with a second node in place of the radio; and the service with no screen open: receiving, acknowledging, storing, start at power-on, giving way to tools. `boot_test`: the start with the real radio code and RadioLib, on a chip whose BUSY line sticks (at once, half-way, after a send, later), that is silent or slow; a slow card; long files; a wait that never ends; tools opened at any moment; the log's lines and its full buffer; last heard and the path test, with and without an answer; the volume and the mutes, at both places a beep comes from, kept over a restart by Evil's own code for `config.txt`. It asserts how long the main loop stands still |
 
 Not brought over: the parts of `crosscheck` for apps left out here, the Bluetooth part of `phone_check`, the `dm_model`
 comparison with versions 1.45.1 and 1.45.2 (needs NightSignal's history), and NightSignal's unit tests, simulator and fuzzer,
@@ -263,13 +285,13 @@ The files are in `out_nightsignal/` (not in git). Hold G0 while plugging in if t
 
 **Everything, erasing the Cardputer's settings and its copy of the key:**
 
-    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/NightSignal-1.3.6-full-flash.bin
+    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/NightSignal-1.4-full-flash.bin
 
 **Keeping them** (the settings area at 0x9000 is not touched):
 
-    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/bootloader.bin 0x8000 out_nightsignal/partitions.bin 0xe000 out_nightsignal/boot_app0.bin 0x10000 out_nightsignal/NightSignal-1.3.6-app.bin
+    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/bootloader.bin 0x8000 out_nightsignal/partitions.bin 0xe000 out_nightsignal/boot_app0.bin 0x10000 out_nightsignal/NightSignal-1.4-app.bin
 
-**M5Launcher:** copy `NightSignal-1.3.6-app.bin` to the card and install it from there. By its source (main, 22 December 2026)
+**M5Launcher:** copy `NightSignal-1.4-app.bin` to the card and install it from there. By its source (main, 22 December 2026)
 the launcher makes a slot of the size needed, and about 6.5 MB is free on 8 MB if no other app is installed. Not tried, and
 older launcher versions may refuse it. Evil's `generic-cardputer` build is no help here: it has the same 4 MB slot and no
 keyboard, so this module would not be listed.
@@ -280,7 +302,7 @@ keyboard, so this module would not be listed.
    (or Settings → *Enable NightSignal background*). Switch on and **open nothing**: **the menu must answer the keys at once**, and the
    top line should show `M:0` within a few seconds. Then open NightSignal and press `i`: *Radio* says `on`. A red `M:-`, or a restart
    by itself: the last `start:` and `not started:` lines of `/meshtastic/log.txt` say why.
-2. From a NightSignal or stock Meshtastic node, send this one a **direct message**. Expect a beep, the sender's name in the top line,
+2. From a NightSignal or stock Meshtastic node, send this one a **direct message**. Expect a beep (Evil's Settings, *Enable Sound*, must be on), the sender's name in the top line,
    then `M:1`; and "delivered" on the sender.
 3. Open another tool that stays on its screen (File Manager, for example) and send a second one. Expect the beep and "delivered"
    again **while that tool is open**.
@@ -296,5 +318,8 @@ keyboard, so this module would not be listed.
 7. **Last heard and the path test (1.3.6).** With a second node on, open the private conversation with it: "heard … ago" under the title. Press `h`:
    "It is on the air", with the way there and back. Switch the other one off, wait 30 seconds, Enter: after a minute "no answer". Then write a text
    while a test is still asking: it must go out as usual.
-8. Start the captive portal and see whether `M:` turns to `M:-`; stop it, and it should come back.
+8. **Sound (1.4).** `v` in NightSignal: `,` and `/` must be heard to change. Switch *Mute public* on and have the other node write on the channel, then to
+   you alone: only the second beeps, both show. Leave NightSignal and repeat in the menu: the banner of the first has a crossed speaker. Send a text with
+   a bell (the bell in the Meshtastic app's quick messages): loud. Switch off and on: the settings are still there.
+9. Start the captive portal and see whether `M:` turns to `M:-`; stop it, and it should come back.
 

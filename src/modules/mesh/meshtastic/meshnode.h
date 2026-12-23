@@ -41,7 +41,7 @@ static const char* const CHAT_OLD_PATH = "/nightsignal/mtchat.txt";
 bool sendText(const char* text, uint32_t to, uint8_t ch, uint32_t replyId, bool emoji, const char** why);
 
 // A text that came in, once its acknowledgement has gone; false: none since the last call.
-struct News { bool priv, bell; uint8_t ch; uint32_t from; };
+struct News { bool priv, bell; uint8_t ch; uint32_t from; uint8_t level; };   // level: how loud (meshsound), 0: without a sound
 bool takeNews(News* out);
 const char* takeNote();                             // something to tell on the screen, or null
 

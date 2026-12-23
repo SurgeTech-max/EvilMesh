@@ -27,6 +27,7 @@ bool on();                                          // running, or on its way up
 int unread();
 bool taskbar(char* out, size_t cap, bool* alert, bool* good);   // false: nothing to show
 const char* banner();                               // "new from ..." for a few seconds, or null
+bool bannerMuted();                                 // that message made no sound: the crossed speaker beside it
 #else
 inline void begin() {}
 inline void pump() {}
@@ -40,6 +41,7 @@ inline bool running() { return false; }
 inline bool on() { return false; }
 inline bool taskbar(char*, size_t, bool*, bool*) { return false; }
 inline const char* banner() { return nullptr; }
+inline bool bannerMuted() { return false; }
 #endif
 
 }  // namespace meshservice
