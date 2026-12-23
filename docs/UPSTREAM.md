@@ -48,7 +48,7 @@ The places in Evil's own files that keep NightSignal running, to be kept in a me
 
 | File | What |
 |---|---|
-| `core/kernel.cpp` | `begin()` at power-on; `pump()` in `kernelPumpBackground`; `toolStarts` / `toolEnds` around a tool; no light sleep; the `gps` command |
+| `core/kernel.cpp` | `begin()` at power-on; `pump()` in `kernelPumpBackground`; `toolStarts` / `toolOpen` / `toolEnds` around a tool; no light sleep; the `gps` command |
 | `core/ui.cpp` | `M:` and the new-message line in the taskbar |
 | `board_cardputer.cpp` | `pumpFromInput()` in the keyboard's `update()` |
 | `settings.h`, `sd_usb.h`, `c5_serial.h` | the switch; off for SD on USB; no probing of the cap's pins |

@@ -62,12 +62,19 @@ static void stalled(void*) {                        // (on the timer's own task:
   s_stall = STALL;
   esp_system_abort("NightSignal kept the main loop waiting: restarting without it");
 }
+// It covers everything the service does on the main loop, also what a tool's start or end makes it do. One inside another
+// counts from the first: the whole of it has STALL_MS.
 struct Guard {
+  char was[sizeof(s_doing)];
   explicit Guard(const char* doing) {
+    memcpy(was, s_doing, sizeof(was));
     snprintf(s_doing, sizeof(s_doing), "%s", doing);
     if (s_guards++ == 0 && s_timer) esp_timer_start_once(s_timer, (uint64_t)STALL_MS * 1000);
   }
-  ~Guard() { if (--s_guards == 0 && s_timer) esp_timer_stop(s_timer); }
+  ~Guard() {
+    if (--s_guards > 0) memcpy(s_doing, was, sizeof(was));   // (after the outermost its name stays: a crash later tells of it)
+    else if (s_timer) esp_timer_stop(s_timer);
+  }
 };
 
 static bool wanted() { return storage().cfgInt("mesh_service", 1) != 0; }
@@ -94,8 +101,8 @@ static bool startNode(const char* when, const char** why) {
   return true;
 }
 static void stopNode(const char* why) {
-  Guard g("stop");
-  Serial.printf("[NightSignal] stopped: %s\n", why);
+  const uint32_t t0 = millis();
+  Guard g("stop: radio");
   if (const MtMesh* m = meshnode::mesh()) {         // (on its way up: the marks are still kept from the last time)
     s_nUnread = 0;
     s_nAgain = 0;
@@ -103,7 +110,10 @@ static void stopNode(const char* why) {
     for (int i = 0; i < m->nChat; i++) if (m->chat[i].unread) s_unread[s_nUnread++] = {m->chat[i].from, m->chat[i].id};
   }
   s_going = false;
-  meshnode::stop();
+  meshradio::end();
+  const uint32_t t1 = millis();
+  { Guard g2("stop: card, GPS"); meshnode::stop(); }
+  meshnode::logNow("stopped: %s (radio %lu ms, card %lu ms)", why, (unsigned long)(t1 - t0), (unsigned long)(millis() - t1));
 }
 // It took too long: off until a restart, like after a crash. The menu and the other tools go on.
 static void giveUp(const char* what, uint32_t ms) {
@@ -167,6 +177,7 @@ void begin() {
   }
   if (crashed) { s_blocked = "it crashed at start: restart once more"; meshnode::logNow("not started: the last start ended in a crash (at '%s')", s_doing); return; }
   s_blocked = nullptr;
+  Guard g("power-on");
   if (!(board().caps & CAP_LORA) || !wanted() || !storage().sdOk() || !meshnode::haveKey()) return;
   s_mark = MARK;
   s_fresh = true;
@@ -176,6 +187,7 @@ void begin() {
 }
 
 static void news() {
+  Guard g("telling of a message");
   meshnode::News w;
   if (s_viewing || !meshnode::takeNews(&w)) return;
   boardBeep(w.bell ? 2700 : 1900, w.bell ? 700 : 100);
@@ -186,6 +198,7 @@ static void news() {
 }
 
 static void onceASecond() {
+  Guard g("the check");
   if (s_fresh && !s_going && millis() - s_markMs >= 20000) { s_mark = 0; s_fresh = false; }
   if (s_viewing) return;
   if (meshnode::on()) {
@@ -242,8 +255,10 @@ void pumpFromInput() {
   s_inPump = false;
 }
 
-bool toolStarts(const char* name, uint32_t caps, uint16_t budgetK) {
-  s_tools++;
+// What a tool's start and end make the service do stands between the user and the tool: guarded as a whole, and written to
+// the card at once, so that after a freeze the log's last line says how far it came: not yet open, open, or closed.
+static bool logsTools() { return (board().caps & CAP_LORA) && wanted(); }
+static bool makeWay(const char* name, uint32_t caps, uint16_t budgetK) {
   if (!meshnode::on() || !strcmp(name, NS_NAME)) return false;
   uint32_t need = (uint32_t)budgetK * 1024;
   if ((caps & (CAP_WIFI | CAP_BLE)) && WiFi.getMode() == WIFI_MODE_NULL && need < RADIO_TOOL) need = RADIO_TOOL;
@@ -255,13 +270,27 @@ bool toolStarts(const char* name, uint32_t caps, uint16_t budgetK) {
   meshnode::gpsHold(true);
   return false;
 }
+bool toolStarts(const char* name, uint32_t caps, uint16_t budgetK) {
+  Guard g("a tool opens");
+  s_tools++;
+  const bool stopped = makeWay(name, caps, budgetK);
+  if (logsTools()) meshnode::logNow("tool '%.32s' starts; NightSignal %s; %u KB free, %u in one block", name, meshnode::on() ? "on" : "off",
+                                    (unsigned)(ESP.getFreeHeap() / 1024), (unsigned)(ESP.getMaxAllocHeap() / 1024));
+  return stopped;
+}
+void toolOpen() {
+  Guard g("a tool is open");
+  if (logsTools()) meshnode::logNow("tool is open; %u KB free", (unsigned)(ESP.getFreeHeap() / 1024));
+}
 void toolEnds() {
+  Guard g("a tool ends");
+  if (logsTools()) meshnode::logNow("tool ended; %u KB free", (unsigned)(ESP.getFreeHeap() / 1024));
   if (s_tools > 0) s_tools--;
   if (s_tools) return;
   if (meshnode::on()) meshnode::gpsHold(false);
   else s_tryMs = millis() - 5000;
 }
-void gpsHold(bool on) { if (meshnode::on() && !s_tools) meshnode::gpsHold(on); }
+void gpsHold(bool on) { Guard g("GPS port"); if (meshnode::on() && !s_tools) meshnode::gpsHold(on); }
 
 void blockUntilRestart(const char* why) {
   s_blocked = why;
@@ -270,6 +299,7 @@ void blockUntilRestart(const char* why) {
 
 bool openScreen(const char** why) {
   if (s_blocked && !meshnode::on()) { *why = s_blocked; return false; }
+  Guard g("the screen opens");
   if (!meshnode::on()) {
     if (ESP.getFreeHeap() < NODE_COST + TOO_LOW) { *why = "not enough memory (stop the portal?)"; return false; }
     if (!startNode("open", why)) return false;

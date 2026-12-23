@@ -82,8 +82,9 @@ extern SerialShim Serial;
 struct HardwareSerial {
   explicit HardwareSerial(int) {}
   static inline int open = 0;                       // ports open now
-  void begin(uint32_t, int, int, int) { open++; }
-  void end() { open--; }
+  static inline void (*wait)() = nullptr;           // what the port's driver waits for
+  void begin(uint32_t, int, int, int) { if (wait) wait(); open++; }
+  void end() { if (wait) wait(); open--; }
   int available() { return 0; }
   int read() { return -1; }
 };

@@ -13,6 +13,7 @@ void begin();                                       // at power-on, before WiFi 
 void pump();                                        // every frame of the menu and of any tool
 void pumpFromInput();                               // from the keyboard's update(): tools with loops of their own
 bool toolStarts(const char* name, uint32_t caps, uint16_t budgetK);   // true: stopped, to leave the tool its memory
+void toolOpen();                                    // it is on the screen now
 void toolEnds();
 void gpsHold(bool on);                              // the GPS's serial port is needed by something else
 void blockUntilRestart(const char* why);            // the card or the radio's bus is gone for good
@@ -31,6 +32,7 @@ inline void begin() {}
 inline void pump() {}
 inline void pumpFromInput() {}
 inline bool toolStarts(const char*, uint32_t, uint16_t) { return false; }
+inline void toolOpen() {}
 inline void toolEnds() {}
 inline void gpsHold(bool) {}
 inline void blockUntilRestart(const char*) {}

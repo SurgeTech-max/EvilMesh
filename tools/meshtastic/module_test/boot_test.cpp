@@ -21,13 +21,13 @@ static Mode mode = GOOD;
 static const int NSS = 5, DIO1 = 4, RST = 3, BUSY = 6;
 static uint32_t resetMs = 0, irqs = 0, irqAt = 0, irqNext = 0, busyReads = 0;
 static bool sent = false;
-static int sends = 0;
-static std::vector<uint8_t> cmd;
+static int sends = 0, resets = 0;
+static std::vector<uint8_t> cmd, simRx;             // simRx: a frame it heard
 static std::map<int, uint8_t> regs;
 static void irqNow() { if (irqNext && (int32_t)(simMs - irqAt) >= 0) { irqs |= irqNext; irqNext = 0; } }
 void pinMode(int, int) {}
 void digitalWrite(int pin, int level) {
-  if (pin == RST && !level) { resetMs = simMs; irqs = irqNext = 0; sent = false; }
+  if (pin == RST && !level) { resets++; resetMs = simMs; irqs = irqNext = 0; sent = false; }
   if (pin != NSS) return;
   if (!level) { cmd.clear(); return; }
   if (cmd.empty() || mode == SILENT || mode == BUSY_STUCK) return;
@@ -57,6 +57,8 @@ uint8_t simSpi(uint8_t out) {
   if (cmd[0] == 0x1D && n >= 4) { const int a = cmd[1] * 256 + cmd[2] + (int)n - 4; return a >= 0x320 && a < 0x326 ? (uint8_t)"SX1261"[a - 0x320] : regs.count(a) ? regs[a] : 0x14; }
   if (cmd[0] == 0x11 && n == 2) return 1;
   if (cmd[0] == 0x12 && n >= 2) return (uint8_t)(n == 2 ? irqs >> 8 : irqs);
+  if (cmd[0] == 0x13 && n >= 2 && !simRx.empty()) return n == 2 ? (uint8_t)simRx.size() : 0;
+  if (cmd[0] == 0x1E && n >= 3 && n - 3 < simRx.size()) return simRx[n - 3];
   if (cmd[0] == 0x17 && n >= 2) return 0;
   return n == 1 ? 0x22 : 0;
 }
@@ -78,6 +80,7 @@ static int frames(uint32_t ms) {
 }
 static void boot(Mode m) { mode = m; longest = 0; frozen = restarted = false; serialLog.clear(); unlink(at("/meshtastic/log.txt").c_str()); call([] { meshservice::begin(); }); }
 static bool logged(const char* w) { return slurp("/meshtastic/log.txt").find(w) != std::string::npos; }
+static const uint32_t HANDOFF = 300, HANDOFF_CARD = 3000;   // the most a tool may be kept waiting: a good card, a very slow one
 static const uint32_t STEP = 700, UP_WITHIN = 15000;    // the service's own budgets (meshservice.cpp), and a frame's slack
 
 static void scenario(const std::string& s) {
@@ -159,6 +162,51 @@ static void scenario(const std::string& s) {
     meshservice::blockUntilRestart("next"); put(); unlink(at("/meshtastic/nodes.txt").c_str()); boot(GOOD); frames(8000);   // no node list: the keys are taken all the same
     have = 0; m = meshnode::mesh(); for (int i = 0; m && i < m->nNodes; i++) have += m->nodes[i].hasKey; CHECK(have >= MT_NODES - 1, "%d keys", have);
     fs::File::cost = nullptr;
+  } else if (s == "handoff") {                      // a tool opens while the radio sends: every kind of chip, and the loop goes on
+    for (Mode m : {GOOD, BUSY_STUCK, SILENT}) {
+      boot(GOOD); frames(5000); CHECK(meshservice::running() && meshradio::up()); const char* why = "";
+      CHECK(meshnode::sendText("on its way", MT_BROADCAST, 0, 0, false, &why)); for (int i = 0; i < 2000 && !meshradio::busy(); i++) frames(10);
+      CHECK(meshradio::busy(), "nothing on the air"); mode = m; longest = 0; const int r0 = resets; bool paused = false;
+      call([&] { paused = meshservice::toolStarts("Big", 0, 200); });
+      CHECK(paused && !frozen && !restarted && !meshservice::on() && !meshradio::up() && longest <= HANDOFF, "chip %d: %u ms", (int)m, longest);
+      CHECK(m != BUSY_STUCK || resets > r0, "a chip that does not listen was left sending");
+      CHECK(frames(20000) == 2000, "the loop stands"); mode = GOOD; call([] { meshservice::toolEnds(); }); frames(10000);
+      CHECK(!frozen && meshservice::running() && meshradio::up() && longest <= STEP, "not back, or %u ms", longest);
+      meshservice::blockUntilRestart("next");
+    }
+  } else if (s == "handoffcard") {                  // the same with a slow card and much to save
+    std::string nodes, keys; char l[MTS_LINE_MAX];
+    for (int i = 0; i < 39; i++) {
+      MtNodeRec r; memset(&r, 0, sizeof(r)); r.num = 0x1000u + (uint32_t)i; r.hasUser = r.restored = true; r.heardUnix = 1790000000u; snprintf(r.longName, sizeof(r.longName), "Node %02d", i); snprintf(r.shortName, sizeof(r.shortName), "N%02d", i);
+      mtsNodeLine(&r, l, sizeof(l)); nodes += std::string(l) + "\n"; snprintf(l, sizeof(l), "%08x 0 ", 0x1000 + i); keys += l; for (int k = 0; k < 32; k++) { snprintf(l, sizeof(l), "%02x", (i * 5 + k * 3 + 1) & 255); keys += l; } keys += "\n"; }
+    spill("/meshtastic/nodes.txt", nodes); spill("/meshtastic/keys.txt", keys);
+    boot(GOOD); frames(8000); CHECK(meshservice::running()); MtMesh* m = meshnode::mesh(); const char* why = "";
+    CHECK(meshnode::sendText("keep me", MT_BROADCAST, 0, 0, false, &why)); for (int i = 0; i < m->nNodes; i++) m->nodes[i].keyKept = false; m->keysLearned++;
+    slowOpens = 100000; slowMs = 250; longest = 0; call([] { meshservice::toolStarts("Big", 0, 200); }); slowOpens = 0;
+    CHECK(!frozen && !restarted && !meshservice::on() && longest <= HANDOFF_CARD, "%u ms, restarted %d", longest, restarted);
+    CHECK(slurp("/meshtastic/chat.txt").size() > 10, "the text was not saved"); CHECK(slurp("/meshtastic/keys.txt") == keys && slurp("/meshtastic/nodes.txt").size() + 200 > nodes.size(), "a file was cut");
+    CHECK(!there("/meshtastic/nodes.txt.tmp") && !there("/meshtastic/chat.txt.tmp") && !there("/meshtastic/keys.txt.tmp"));
+    call([] { meshservice::toolEnds(); }); frames(10000); CHECK(meshservice::running());
+  } else if (s == "bounce") {                       // in and out of tools of all sizes, at any moment, sending all the while
+    boot(GOOD); frames(5000); longest = 0; const char* why = "";
+    for (int i = 0; i < 300 && !frozen && !restarted; i++) {
+      if (meshservice::running()) meshnode::sendText("text", MT_BROADCAST, 0, 0, false, &why);
+      call([&] { meshservice::toolStarts("Tool", i % 4 == 1 ? CAP_WIFI : 0, i % 3 ? 200 : 8); });
+      for (int k = 0; k < i % 7 * 40; k++) { call([&] { if (i % 2) meshservice::pump(); else meshservice::pumpFromInput(); }); simMs += 10; }
+      call([] { meshservice::toolEnds(); }); frames(100 + 137 * (uint32_t)(i % 50));
+    }
+    frames(10000); CHECK(!frozen && !restarted && longest <= STEP && meshservice::running() && meshradio::up() && HardwareSerial::open == 1 && sends > 50, "longest %u ms, %d sends, %d ports", longest, sends, HardwareSerial::open);
+  } else if (s == "hangstop" || s == "hanggps" || s == "hangback" || s == "hangbeep") {   // a wait in the handoff that nothing ends: the guard restarts
+    static const auto forever = [] { for (;;) delay(1); };
+    boot(GOOD); frames(5000); CHECK(meshservice::running()); longest = 0;
+    if (s == "hangstop") { mode = BUS_LOCKED; call([] { meshservice::toolStarts("Big", 0, 200); }); }
+    if (s == "hanggps") { HardwareSerial::wait = forever; call([] { meshservice::toolStarts("Fits", 0, 8); }); }
+    if (s == "hangback") { call([] { meshservice::toolStarts("Fits", 0, 8); }); HardwareSerial::wait = forever; call([] { meshservice::toolEnds(); }); }
+    if (s == "hangbeep") { beepWait = forever; static MtMesh P; mtmInit(&P, 0x9abc0001, "Peer", "PEER", simMs, 7); mtmSendText(&P, "x", MT_BROADCAST, simMs, 0, 0); simRx.resize(256); simRx.resize((size_t)mtmNextTx(&P, simMs, 0, simRx.data(), 256)); irqs |= 2; frames(20000); }
+    CHECK(!frozen && restarted && longest <= 10100, "frozen %d, restarted %d, %u ms", frozen, restarted, longest);
+    if (frozen || !restarted) return;
+    mode = GOOD; HardwareSerial::wait = nullptr; beepWait = nullptr; meshnode::stop(); resetReason = ESP_RST_PANIC; longest = 0; restarted = false;
+    call([] { meshservice::begin(); }); frames(20000); CHECK(!meshservice::running() && longest <= 50 && logged(s == "hangback" ? "responding at 'a tool ends'" : s == "hangbeep" ? "responding at 'telling" : "responding at 'a tool opens'"), "%s", slurp("/meshtastic/log.txt").c_str());
   } else if (s == "locked") {                       // a wait nothing of ours can end: the guard restarts, and then it is off
     boot(BUS_LOCKED); frames(UP_WITHIN);
     CHECK(!frozen && restarted && longest <= 10100, "frozen %d, restarted %d, %u ms", frozen, restarted, longest);

@@ -40,6 +40,7 @@ static const uint32_t LOG_MAX = 64 * 1024;
 static const int LOG_BUF = 2048;
 static const uint32_t LOG_QUIET_MS = 4000;
 static const uint32_t STORE_EVERY_MS = 5 * 60 * 1000;
+static const uint32_t STOP_MS = 1500;               // stopping: after this no other file is begun (the old ones stay whole)
 static const int KEYS_MAX = 500;                    // lines of keys.txt
 static const int NODES_FILE = 64;                   // nodes in nodes.txt (NightSignal's MT_NODES)
 static const int CHAT_ROOM = 8;                     // texts kept free of the file of older ones: the last 8
@@ -87,6 +88,8 @@ struct Node {
   // the way up (startStep)
   uint8_t step = 0;
   bool ready = false, key = false, fileOpen = false, keysDue = false;
+  bool stopping = false;
+  uint32_t stopFrom = 0;
   fs::File file;                                    // the one being read, over several steps
   bool fileMore = false;
   int pass = 0, nSeen = 0;
@@ -139,7 +142,9 @@ static fs::File openRead(const char* path) {
   if (storage().exists(tmp)) return storage().open(tmp, FILE_READ, false);   // (a save cut short left only the new one)
   return fs::File();
 }
+static bool late() { return N->stopping && millis() - N->stopFrom >= STOP_MS; }
 static fs::File beginFile(const char* path) {
+  if (late()) return fs::File();
   char tmp[48];
   tmpOf(path, tmp, sizeof(tmp));
   if (!storage().exists(path) && storage().exists(tmp)) storage().rename(tmp, path);   // never empty the only copy
@@ -645,6 +650,7 @@ static void savePeerKeys() {
   for (int i = 0; i < M->nNodes; i++) {
     MtNodeRec* r = &M->nodes[i];
     if (!r->hasKey || r->keyKept) continue;
+    if (late()) return;                             // (the node sends its key again; it is asked for when needed)
     uint8_t was[32], ch = 0;
     if (keyStoreLookup(nullptr, r->num, was, &ch)) {
       if (memcmp(was, r->key, 32) != 0) { saveAllKeys(); return; }    // another key than the card's: that line is replaced
@@ -1014,8 +1020,14 @@ void stop() {
   if (!N) return;
   meshradio::end();                                 // first: nothing is sent while the card is written
   if (N->ready) {                                   // (a node still on its way up has read only part of its files: it writes none)
+    // Somebody waits for the tool or the menu. The texts first: they are what cannot be had again.
+    N->stopping = true;
+    N->stopFrom = millis();
+    const bool store = M->storeGen != N->storeSaved || N->chatDue;
+    if (store) saveChat();
+    if (store) saveNodes();
     if (M->keysLearned != N->keysSaved) savePeerKeys();
-    if (M->storeGen != N->storeSaved) saveStore();
+    if (late()) logLine("the card is slow: not everything was saved (%lu ms)", (unsigned long)(millis() - N->stopFrom));
     logEvents();
     logTiming();
     logLine(NS_NAME " off");

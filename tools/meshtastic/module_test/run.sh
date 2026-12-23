@@ -13,7 +13,7 @@ export OUT R CC="${CXX:-g++} -std=c++20 -O1 -g -Wall -Wextra -Wno-unused-functio
 one() { local w=; case "$1" in "$R"/*|"$OUT"/*) w=-w;; esac; $CC $w -isystem "$R" -c "$1" -o "$OUT/o/$(basename "$1" .cpp).o"; }
 export -f one
 printf '%s\0' $T/*.cpp $M/*.cpp $M/core/*.cpp "$OUT/o/Module.cpp" "$R"/Hal.cpp "$R"/hal/Arduino/ArduinoHal.cpp "$R"/utils/*.cpp \
-    "$R"/protocols/PhysicalLayer/PhysicalLayer.cpp "$R"/modules/SX126x/*.cpp | xargs -0 -n 1 -P 4 bash -c 'one "$0"' || exit 1
+    "$R"/protocols/PhysicalLayer/PhysicalLayer.cpp "$R"/modules/SX126x/*.cpp | xargs -0 -n 1 -P "${MT_JOBS:-4}" bash -c 'one "$0"' || exit 1
 ours="$OUT/o/meshtastic.o $OUT/o/meshnode.o $OUT/o/meshservice.o"
 for f in $M/core/*.cpp; do ours="$ours $OUT/o/$(basename "$f" .cpp).o"; done
 chip="$OUT/o/meshradio.o $OUT/o/PhysicalLayer.o $OUT/o/ArduinoHal.o $OUT/o/Module.o $OUT/o/Hal.o"
@@ -22,6 +22,6 @@ $CC "$OUT/o/test.o" $ours -o "$OUT/test" || exit 1
 $CC "$OUT/o/boot_test.o" $ours $chip -o "$OUT/boot_test" || exit 1
 bad=0; pids=""
 "$OUT/test" "$OUT/card" & pids="$!"
-for s in good slow stuck silent midway aftertx diesup slowcard longturn leave bigfiles locked; do mkdir -p "$OUT/card_$s"; "$OUT/boot_test" "$OUT/card_$s" $s & pids="$pids $!"; done
+for s in good slow stuck silent midway aftertx diesup slowcard longturn leave bigfiles locked handoff handoffcard bounce hangstop hanggps hangback hangbeep; do mkdir -p "$OUT/card_$s"; "$OUT/boot_test" "$OUT/card_$s" $s & pids="$pids $!"; done
 for p in $pids; do wait $p || bad=1; done
 exit $bad

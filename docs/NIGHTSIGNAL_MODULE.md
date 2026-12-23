@@ -1,9 +1,9 @@
 # NightSignal, as an Evil module
 
-NightSignal 1.3.3 for the Cap LoRa-1262 on the Cardputer-Adv: menu **Mesh / Comms → NightSignal**. It speaks Meshtastic on the air,
+NightSignal 1.3.4 for the Cap LoRa-1262 on the Cardputer-Adv: menu **Mesh / Comms → NightSignal**. It speaks Meshtastic on the air,
 unchanged, with stock Meshtastic nodes and with NightSignal and NightGlass.
 
-**1.3 froze a real Cardputer at power-on. 1.3.1 is the fix, 1.3.2 corrects its stack check, 1.3.3 brings a newer message core; none has been tried on a device yet:** it builds, and the
+**1.3 froze a real Cardputer at power-on. 1.3.1 is the fix, 1.3.2 corrects its stack check, 1.3.3 brings a newer message core. 1.3.3 started well on a real device and later froze among Evil's tools; 1.3.4 closes what was open there (see "Tools and the service") and has not been tried on a device yet:** it builds, and the
 computer-side tests pass on macOS and Linux, now with the radio code and RadioLib on a simulated chip.
 
 ## What it does
@@ -84,13 +84,13 @@ watchdog, so the device just stands still. Which of these the real device met is
 - **Limits in the radio library.** Every wait in it ends: BUSY high for 100 ms, or 200 ms in one use of the chip (400 for its first
   set-up). A radio that stops answering later is let go and tried again every 30 seconds, in the same steps.
 - **Budgets.** One step over 0.7 s, the start over 12 s, or later one turn over 4 s: the service is off until a restart.
-- **The guard.** Only a restart ends a wait outside our code (the card's driver, a bus lock). A timer runs while the service has its
-  turn; after 10 s it restarts the device, which then comes up **with the service off** and logs what it was doing. The restart after
+- **The guard.** Only a restart ends a wait outside our code (the card's driver, a bus lock). A timer runs while the service does
+  anything on the main loop (since 1.3.4 really anything); after 10 s it restarts the device, which then comes up **with the service off** and logs what it was doing. The restart after
   that tries again. Evil's own watchdog settings are unchanged.
 
 **Where it stopped** is in `/meshtastic/log.txt`, each line written before the thing it names (also on serial, `[NightSignal]`):
 
-    start: power-on, version 1.3.3, … KB free
+    start: power-on, version 1.3.4, … KB free
     start: GPS port opened
     start: radio init
     start: radio up
@@ -98,6 +98,33 @@ watchdog, so the device just stands still. Which of these the real device met is
 
 or `start: radio off: …`, `not started: …` with the reason. `/evil/crash.log` says nothing about this firmware: only the old Evil 1.5.9
 writes it.
+
+## Tools and the service (1.3.4)
+
+**What is known of the freeze in 1.3.3.** On the card, the last thing the service did was to stop, and that was complete: "NightSignal off"
+is written after the radio was let go. Nothing follows. So the device stood still after the radio's teardown, in the last bit of the
+service's stop (guarded: it would have restarted after 10 s) or in what came next, the tool itself included. **Which of these is not
+known**, and 1.3.3 did not write it down. Its line "longest loop gap 7559 ms" is not the teardown, which deletes that counter, nor a turn of the
+service, which is stopped at 4 s: a tool kept the loop for that time, as a WiFi scan does.
+
+Letting go of the radio was limited before: `finishTransmit()` does not wait for the frame. In the test it took 8 ms at most, BUSY stuck or
+not. What the test did find in 1.3.3, and what changed:
+
+| In 1.3.3 | Now |
+|---|---|
+| Giving the GPS port to a tool, taking it back, the beep for a message and the check once a second ran without the guard: a wait there froze the device for good | the guard covers all of `toolStarts`, `toolEnds`, `gpsHold`, opening the screen, the beep and the check |
+| Saving as a tool opens had no limit: a slow card took over 10 s, the guard restarted the device and the newest text was lost | texts are saved first; after 1.5 s no other file is begun, and the old ones stay whole |
+| A chip that took no command was left as it was, maybe sending | 150 ms, then its reset pin stops it. A frame on the air is cut off, not waited for |
+
+**After a freeze, look at the end of `/meshtastic/log.txt`.** These lines are written at once:
+
+    stopped: the tool needs the memory (radio 3 ms, card 180 ms)
+    tool 'WiFi Scan' starts; NightSignal off; 118 KB free, 60 in one block
+    tool is open; 71 KB free
+    tool ended; 116 KB free
+
+Last line "starts": it hung while the tool was opening. "is open": inside the tool. "ended": back at the menu, or as the service came back. The guard does not
+cover the tools themselves: many of them rightly wait longer than 10 s for a network.
 
 ## Removed from Evil
 
@@ -138,7 +165,7 @@ When the service stops, the radio chip is left in standby. The standalone NightS
 
 | | Evil alone | NightSignal 1.2 | Now | |
 |---|---|---|---|---|
-| App image | 3,979,888 | 4,078,272 | 3,557,248 | 637,056 left in the 4 MB slot |
+| App image | 3,979,888 | 4,078,272 | 3,559,104 | 635,200 left in the 4 MB slot |
 | Static RAM | 137,596 | 138,580 | 124,964 | 13,616 bytes less than in 1.2, which go to the heap |
 
 **Free memory at the menu: counted, not measured.** 90 and 59 KB are the figures in Evil's own source comments; the rest is added up
@@ -205,13 +232,13 @@ The files are in `out_nightsignal/` (not in git). Hold G0 while plugging in if t
 
 **Everything, erasing the Cardputer's settings and its copy of the key:**
 
-    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/NightSignal-1.3.3-full-flash.bin
+    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/NightSignal-1.3.4-full-flash.bin
 
 **Keeping them** (the settings area at 0x9000 is not touched):
 
-    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/bootloader.bin 0x8000 out_nightsignal/partitions.bin 0xe000 out_nightsignal/boot_app0.bin 0x10000 out_nightsignal/NightSignal-1.3.3-app.bin
+    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/bootloader.bin 0x8000 out_nightsignal/partitions.bin 0xe000 out_nightsignal/boot_app0.bin 0x10000 out_nightsignal/NightSignal-1.3.4-app.bin
 
-**M5Launcher:** copy `NightSignal-1.3.3-app.bin` to the card and install it from there. By its source (main, 22 December 2026)
+**M5Launcher:** copy `NightSignal-1.3.4-app.bin` to the card and install it from there. By its source (main, 22 December 2026)
 the launcher makes a slot of the size needed, and about 6.5 MB is free on 8 MB if no other app is installed. Not tried, and
 older launcher versions may refuse it. Evil's `generic-cardputer` build is no help here: it has the same 4 MB slot and no
 keyboard, so this module would not be listed.
@@ -229,6 +256,11 @@ keyboard, so this module would not be listed.
 4. Back at the menu, open NightSignal: both are there. Press `i` and note **free and lowest memory**. Then switch off and on: both are
    still there.
 5. With the serial log open (115200), open and leave a few tools, once with WiFi joined. Note any `[LEAK]` line and any
-   `[NightSignal] stopped:` line with the tool's name.
-6. Start the captive portal and see whether `M:` turns to `M:-`; stop it, and it should come back.
+   `[NightSignal] stopped:` line and the tool named after it.
+6. **In and out of tools (1.3.4).** Turn the service on again (`mesh_service=1`; it is 0 on the card of the freeze). Have another node send a
+   message every 20 seconds or so. For ten minutes open and leave tools one after the other, large ones (the screen says "NightSignal
+   paused") and small ones, some while a message is going out. Expect: the keys always answer, and `M:` is back within some seconds at the
+   menu. **If it stands still, wait 15 seconds before switching off:** a restart by itself means the guard caught it. Either way
+   keep the card's `/meshtastic/log.txt`: its last lines name the tool and the step.
+7. Start the captive portal and see whether `M:` turns to `M:-`; stop it, and it should come back.
 

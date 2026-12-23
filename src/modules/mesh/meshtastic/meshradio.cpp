@@ -43,6 +43,7 @@ struct Radio {
 static const uint8_t UP_STEP = 0xff;
 static const uint32_t READY_MS = 1000;        // after a reset the chip is ready within some ms
 static const uint32_t BEGIN_MS = 400, CALL_MS = 200;   // RadioLib's whole start (some 50 ms if all is well); any one use after it
+static const uint32_t END_MS = 150;           // letting go of it, a frame on the air or not
 static Radio* R = nullptr;
 static const char* s_why = "off";
 
@@ -170,9 +171,17 @@ Bring bring() {
 
 void end() {
   if (!R) return;
-  arm();
-  if (plora::s_sx && R->sending) plora::s_sx->finishTransmit();
+  // Nothing waits for a frame on the air: it is cut off. A chip that does not take "standby" in time is stopped by its reset
+  // pin, which asks nothing of it: else it would go on sending.
+  arm(END_MS);
+  const bool off = !plora::s_sx || plora::s_sx->finishTransmit() == RADIOLIB_ERR_NONE;
   plora::end();
+  if (R->step > 0 && (!off || plora::hal().dead())) {
+    digitalWrite(plora::NSS, HIGH);
+    digitalWrite(plora::RST, LOW);
+    delay(1);
+    digitalWrite(plora::RST, HIGH);
+  }
   antennaBack();
   delete R;
   R = nullptr;

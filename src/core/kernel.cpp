@@ -1877,6 +1877,7 @@ void Kernel::runModule(int index, const char* launchArg) {
   }
 
   Serial.printf("[KERN] launch '%s' build+enter = %lu ms\n", nm ? nm : "?", (unsigned long)(millis() - s_tLaunch));
+  meshservice::toolOpen();
   s_forceHome = false;   // clear any stale 'home' issued at the menu, else this module would exit at once
   s_activeModule = &m;   // route unrecognised serial lines to this module's console
   Input* in = board().input;

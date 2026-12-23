@@ -66,7 +66,8 @@ int Storage::cfgInt(const char* k, int def) { return !strcmp(k, "mesh_service") 
 int boardBattery() { return 80; }
 int boardGpsDefaultMode() { return 1; }
 static int beeps = 0;
-void boardBeep(uint16_t, uint16_t) { beeps++; }
+static void (*beepWait)() = nullptr;
+void boardBeep(uint16_t, uint16_t) { if (beepWait) beepWait(); beeps++; }
 
 // ---- the screen: what is written on it, by position; anything outside 240 x 135 is an error
 struct Screen : Display {
