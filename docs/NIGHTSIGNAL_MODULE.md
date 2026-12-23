@@ -318,7 +318,7 @@ keyboard, so this module would not be listed.
 7. **Last heard and the path test (1.3.6).** With a second node on, open the private conversation with it: "heard … ago" under the title. Press `h`:
    "It is on the air", with the way there and back. Switch the other one off, wait 30 seconds, Enter: after a minute "no answer". Then write a text
    while a test is still asking: it must go out as usual.
-8. **Sound (1.4).** First switch Evil's own sound on (Settings → Enable Sound; it is off on a new card, and then only urgent messages
+8. **Sound (1.4).** First switch Evil's own sound on (Settings → Sound; it is off on a new card, and then only urgent messages
    beep). `v` in NightSignal: `,` and `/` must be heard to change. Switch *Mute public* on and have the other node write on the channel, then to
    you alone: only the second beeps, both show. Leave NightSignal and repeat in the menu: the banner of the first has a crossed speaker. Send a text with
    a bell (the bell in the Meshtastic app's quick messages): loud. Switch off and on: the settings are still there.
