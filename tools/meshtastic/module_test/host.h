@@ -31,7 +31,7 @@ EspShim ESP;
 long cardRoom = -1;
 bool cardLies = false;
 int wifiMode = 0, taskNow = 1;
-size_t stackSpare = 6000;
+long stackSpare = 6000;
 esp_reset_reason_t resetReason = ESP_RST_POWERON;
 static int serviceOn = 0;                           // the switch in Settings (key mesh_service)
 static std::string wontOpen;                        // a file that is there but does not open for reading

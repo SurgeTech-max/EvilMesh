@@ -93,7 +93,7 @@ int main(int, char** argv) {
   CHECK(keyFile.size() == 16 && nvsKey.size() == 32);
   const std::string key1 = slurp(kp), nvs1 = nvsKey;
   CHECK(key1.size() == 70 && key1.compare(0, 5, "PRIV:") == 0);
-  step(Nav::NONE, 'i'); CHECK(scr.has("NIGHTSIGNAL 1.3.1") && scr.has("on, 0 keys") && scr.has("US LongFast 906.875"));
+  step(Nav::NONE, 'i'); CHECK(scr.has("NIGHTSIGNAL 1.3.2") && scr.has("on, 0 keys") && scr.has("US LongFast 906.875"));
   step(Nav::BACK);
   closeIt();
   nvsKey.clear();                                   // 2. a full flash wiped the Cardputer's own copy
@@ -202,8 +202,9 @@ int main(int, char** argv) {
   CHECK(stoodStill, "the node kept the tool waiting");
   const unsigned long heard = meshnode::mesh()->heardFrames;
   mtmSendText(&P, "not now", us, simMs, 0, 0);
-  stackSpare = 4000; background(6000, true); stackSpare = 6000; taskNow = 2; background(6000, true); taskNow = 1;   // little stack; another task
-  CHECK(meshnode::mesh()->heardFrames == heard);
+  // little stack (5000: less than a turn can need), an address that is not on the stack at all, another task: the node waits
+  for (long spare : {4000l, 5000l, -4000l}) { stackSpare = spare; background(3000, true); background(1000); CHECK(meshnode::mesh()->heardFrames == heard, "with %ld", spare); }
+  stackSpare = 6000; taskNow = 2; background(6000, true); taskNow = 1; CHECK(meshnode::mesh()->heardFrames == heard);
   meshservice::toolEnds(); CHECK(HardwareSerial::open == 1); background(60000); CHECK(stateOf("not now") == MTC_DELIVERED);
   // 13. a tool that needs the memory: the node goes, everything saved, and is back at the menu; the sender's tries bridge it
   const int un = meshservice::unread(); CHECK(un == 3);

@@ -1,0 +1,13 @@
+--- a/src/Module.cpp
++++ b/src/Module.cpp
+@@ -348,7 +348,9 @@
+ 
+   // copy the data
+   if(write) {
+-    memcpy(buffOutPtr, dataOut, numBytes);
++    if(numBytes > 0) {   // evil: null source with commands that have no data, which memcpy may not be given
++      memcpy(buffOutPtr, dataOut, numBytes);
++    }
+   } else {
+     memset(buffOutPtr, this->spiConfig.cmds[RADIOLIB_MODULE_SPI_COMMAND_NOP], numBytes + (this->spiConfig.widths[RADIOLIB_MODULE_SPI_WIDTH_STATUS] / 8));
+   }

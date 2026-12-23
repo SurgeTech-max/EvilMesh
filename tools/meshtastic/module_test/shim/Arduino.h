@@ -100,6 +100,6 @@ inline unsigned uxTaskGetStackHighWaterMark(void*) { return 4000; }
 using TaskHandle_t = void*;
 extern int taskNow;
 inline TaskHandle_t xTaskGetCurrentTaskHandle() { return &taskNow + taskNow; }
-extern size_t stackSpare;                           // below the caller
+extern long stackSpare;                           // below the caller
 inline void* pxTaskGetStackStart(void*) { return (uint8_t*)__builtin_frame_address(0) - stackSpare; }
 #include "FS.h"

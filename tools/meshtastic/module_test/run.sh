@@ -6,10 +6,13 @@ OUT="${MT_TEST_OUT:-/tmp/evil_mt_tests}/module"; M=src/modules/mesh/meshtastic; 
 RADIOLIB="${RADIOLIB:-$HOME/.arduino15/user/libraries/RadioLib}"; R="$RADIOLIB/src"
 [ -f "$R/RadioLib.h" ] || { echo "RadioLib not found in $RADIOLIB (set RADIOLIB)"; exit 1; }
 rm -rf "$OUT/o"; mkdir -p "$OUT/card" "$OUT/o"
-export OUT R CC="g++ -std=c++20 -O1 -g -Wall -Wextra -Wno-unused-function -Wno-unused-variable -fsanitize=address,undefined -DARDUINO=10800 -DRADIOLIB_CUSTOM_ARDUINO -I$T/shim -I$M -I$M/core"
-one() { local w=; case "$1" in "$R"/*) w=-w;; esac; $CC $w -isystem "$R" -c "$1" -o "$OUT/o/$(basename "$1" .cpp).o"; }
+# RadioLib as the firmware is built with it: with the patch of tools/build.sh, on a copy (the folder given stays as it is)
+cp "$R/Module.cpp" "$OUT/o/Module.cpp"
+grep -q 'evil: null source' "$OUT/o/Module.cpp" || patch -s "$OUT/o/Module.cpp" < patches/radiolib-null-source.patch || exit 1
+export OUT R CC="${CXX:-g++} -std=c++20 -O1 -g -Wall -Wextra -Wno-unused-function -Wno-unused-variable -fsanitize=address,undefined -fno-sanitize-recover=undefined -DARDUINO=10800 -DRADIOLIB_CUSTOM_ARDUINO -I$T/shim -I$M -I$M/core"
+one() { local w=; case "$1" in "$R"/*|"$OUT"/*) w=-w;; esac; $CC $w -isystem "$R" -c "$1" -o "$OUT/o/$(basename "$1" .cpp).o"; }
 export -f one
-printf '%s\0' $T/*.cpp $M/*.cpp $M/core/*.cpp "$R"/Module.cpp "$R"/Hal.cpp "$R"/hal/Arduino/ArduinoHal.cpp "$R"/utils/*.cpp \
+printf '%s\0' $T/*.cpp $M/*.cpp $M/core/*.cpp "$OUT/o/Module.cpp" "$R"/Hal.cpp "$R"/hal/Arduino/ArduinoHal.cpp "$R"/utils/*.cpp \
     "$R"/protocols/PhysicalLayer/PhysicalLayer.cpp "$R"/modules/SX126x/*.cpp | xargs -0 -n 1 -P 4 bash -c 'one "$0"' || exit 1
 ours="$OUT/o/meshtastic.o $OUT/o/meshnode.o $OUT/o/meshservice.o"
 for f in $M/core/*.cpp; do ours="$ours $OUT/o/$(basename "$f" .cpp).o"; done

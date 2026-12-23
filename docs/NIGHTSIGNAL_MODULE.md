@@ -1,10 +1,10 @@
 # NightSignal, as an Evil module
 
-NightSignal 1.3.1 for the Cap LoRa-1262 on the Cardputer-Adv: menu **Mesh / Comms → NightSignal**. It speaks Meshtastic on the air,
+NightSignal 1.3.2 for the Cap LoRa-1262 on the Cardputer-Adv: menu **Mesh / Comms → NightSignal**. It speaks Meshtastic on the air,
 unchanged, with stock Meshtastic nodes and with NightSignal and NightGlass.
 
-**1.3 froze a real Cardputer at power-on. 1.3.1 is the fix, and has not been tried on a device yet:** it builds, and the
-computer-side tests pass, now with the radio code and RadioLib on a simulated chip.
+**1.3 froze a real Cardputer at power-on. 1.3.1 is the fix, 1.3.2 corrects its stack check; neither has been tried on a device yet:** it builds, and the
+computer-side tests pass on macOS and Linux, now with the radio code and RadioLib on a simulated chip.
 
 ## What it does
 
@@ -75,7 +75,7 @@ watchdog, so the device just stands still. Which of these the real device met is
 
 **Where it stopped** is in `/meshtastic/log.txt`, each line written before the thing it names (also on serial, `[NightSignal]`):
 
-    start: power-on, version 1.3.1, … KB free
+    start: power-on, version 1.3.2, … KB free
     start: GPS port opened
     start: radio init
     start: radio up
@@ -123,7 +123,7 @@ When the service stops, the radio chip is left in standby. The standalone NightS
 
 | | Evil alone | NightSignal 1.2 | Now | |
 |---|---|---|---|---|
-| App image | 3,979,888 | 4,078,272 | 3,555,536 | 638,768 left in the 4 MB slot |
+| App image | 3,979,888 | 4,078,272 | 3,555,584 | 638,720 left in the 4 MB slot |
 | Static RAM | 137,596 | 138,580 | 124,796 | 13,784 bytes less than in 1.2, which go to the heap |
 
 **Free memory at the menu: counted, not measured.** 90 and 59 KB are the figures in Evil's own source comments; the rest is added up
@@ -136,7 +136,16 @@ from the builds and the structures.
 | **With the service running** | **about 63 KB** | **about 32 KB** |
 
 The service takes about 40 KB, 28 KB of it in one block: the node 28.1, its files, log and GPS 3.9, work space 6.5, the radio 0.9. It
-takes them at power-on, before WiFi splits the memory. Its stack use is at most 3.3 KB of the 8 KB, before the SD driver's share.
+takes them at power-on, before WiFi splits the memory. 
+
+**Stack (corrected in 1.3.2).** The node runs on the stack of whatever tool gives it its turn: 8 KB in all. Read from the firmware file,
+a turn needs up to **5.5 KB**: a private message whose sender's key has to be looked up on the card before the acknowledgement. The
+code alone is 3.3 KB of that, the card's driver the rest. Before each turn NightSignal now asks for 5.75 KB free; with less it waits
+for the next turn, and messages wait for the sender's next try. Two faults before 1.3.2:
+
+- It asked for 4.5 KB only, so a tool deep in its own screens could have been overflowed.
+- It measured from the address of a local variable, and read a senseless (negative) distance as "plenty". On the device that variable
+  is on the stack; under gcc 14's sanitizer it is not, which is how the Linux test found it.
 
 **The other tools**, by the memory each declares it needs:
 
@@ -155,7 +164,12 @@ no room for stay in `nodes.txt`. If memory is short, lower `MT_NODES` and `MT_CH
 
 ## Tests
 
-`tools/meshtastic/run_all.sh`; add `mutate` to check that deliberately broken copies fail.
+`tools/check_all.sh` on this computer, and **before a release also `tools/check_all.sh linux`**: the same in a Linux container (Docker),
+where gcc 14 finds other faults than macOS. Both include deliberately broken copies, which must fail. They need RadioLib's folder
+(`RADIOLIB`), and `MT_PB` for the phone check. `tools/meshtastic/run_all.sh` alone is the quick version.
+
+`tools/build.sh` applies `patches/radiolib-null-source.patch` to the installed RadioLib: for commands without data it gave `memcpy` a
+null source. Nothing changes on the radio. The tests patch a copy.
 
 | Test | Covers |
 |---|---|
@@ -176,13 +190,13 @@ The files are in `out_nightsignal/` (not in git). Hold G0 while plugging in if t
 
 **Everything, erasing the Cardputer's settings and its copy of the key:**
 
-    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/NightSignal-1.3.1-full-flash.bin
+    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/NightSignal-1.3.2-full-flash.bin
 
 **Keeping them** (the settings area at 0x9000 is not touched):
 
-    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/bootloader.bin 0x8000 out_nightsignal/partitions.bin 0xe000 out_nightsignal/boot_app0.bin 0x10000 out_nightsignal/NightSignal-1.3.1-app.bin
+    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/bootloader.bin 0x8000 out_nightsignal/partitions.bin 0xe000 out_nightsignal/boot_app0.bin 0x10000 out_nightsignal/NightSignal-1.3.2-app.bin
 
-**M5Launcher:** copy `NightSignal-1.3.1-app.bin` to the card and install it from there. By its source (main, 22 December 2026)
+**M5Launcher:** copy `NightSignal-1.3.2-app.bin` to the card and install it from there. By its source (main, 22 December 2026)
 the launcher makes a slot of the size needed, and about 6.5 MB is free on 8 MB if no other app is installed. Not tried, and
 older launcher versions may refuse it. Evil's `generic-cardputer` build is no help here: it has the same 4 MB slot and no
 keyboard, so this module would not be listed.

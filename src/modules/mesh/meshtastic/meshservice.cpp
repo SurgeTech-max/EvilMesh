@@ -21,7 +21,9 @@ static const uint32_t NODE_COST = 41 * 1024, NODE_BLOCK = 29 * 1024;
 static const uint32_t LEAVE_FREE = 23 * 1024;       // free after a start from the menu, or it is not started
 static const uint32_t TOO_LOW = 16 * 1024;          // less than this free while another tool runs: the node gives way
 static const uint32_t RADIO_TOOL = 48 * 1024;       // what a WiFi or BLE tool takes when its radio is still off
-static const size_t STACK_SPARE = 4608;             // the node's own depth is 3.3 KB at most
+// What a turn of the node may need below its caller, read from the firmware (docs, "Stack"): 5.5 KB at worst, with the card's
+// driver under a key looked up for an acknowledgement; and room for an interrupt.
+static const ptrdiff_t STACK_SPARE = 5888;
 
 // The start's budgets. It goes in steps, one a loop; each is short by itself (meshnode::startStep, meshradio::bring).
 static const uint32_t STEP_MS = 700;                // one step longer than this (a card may take 500 ms for a write): given up
@@ -196,6 +198,12 @@ static void onceASecond() {
   startNode("back", &why);
 }
 
+// Measured from the stack pointer itself, not from a local variable's address: that one need not be on this stack (a sanitizer
+// keeps such variables elsewhere). A distance that makes no sense is negative, and means no room, never plenty.
+static __attribute__((noinline)) bool roomOnStack() {
+  return (uint8_t*)__builtin_frame_address(0) - (uint8_t*)pxTaskGetStackStart(nullptr) >= STACK_SPARE;
+}
+
 static void turn(bool waitForAck) {
   const uint32_t t0 = millis();
   {
@@ -208,7 +216,7 @@ static void turn(bool waitForAck) {
 }
 
 void pump() {
-  if (s_inPump) return;
+  if (s_inPump || !roomOnStack()) return;            // (deep only in a serial command given inside another screen)
   s_inPump = true;
   if (s_going) goOn();
   else if (running()) turn(s_viewing);
@@ -220,8 +228,7 @@ void pump() {
 // only if the stack has room below the tool.
 void pumpFromInput() {
   if (!running() || s_inPump || s_viewing || xTaskGetCurrentTaskHandle() != s_task) return;
-  uint8_t here;
-  if ((size_t)(&here - (uint8_t*)pxTaskGetStackStart(nullptr)) < STACK_SPARE) return;
+  if (!roomOnStack()) return;
   s_inPump = true;
   turn(false);
   s_inPump = false;

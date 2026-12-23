@@ -296,6 +296,12 @@ if [ -f "$BLEADV" ] && ! grep -q 'parse each advertisement independently' "$BLEA
   patch -p1 -d "$CORE" < "$ROOT/patches/ble-advertiseddevice-no-accumulate.patch" >/dev/null && echo "[build] applied BLE no-accumulate patch"
 fi
 
+# RadioLib 7.8.1 hands memcpy a null source for commands without data (undefined behaviour, no effect on the radio).
+RLIB="${RADIOLIB:-$HOME/.arduino15/user/libraries/RadioLib}/src/Module.cpp"
+if [ -f "$RLIB" ] && ! grep -q 'evil: null source' "$RLIB"; then
+  patch -s "$RLIB" < "$ROOT/patches/radiolib-null-source.patch" && echo "[build] applied RadioLib null-source patch"
+fi
+
 # SSH Shell needs LibSSH-ESP32 (real SSH session in src/modules/net/ssh_backend.cpp).
 # Install it into the toolchain sketchbook once, idempotently.
 if ! "$ACLI" lib list 2>/dev/null | grep -qi 'LibSSH-ESP32'; then
