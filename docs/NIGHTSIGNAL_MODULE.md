@@ -3,7 +3,7 @@
 NightSignal 1.4 for the Cap LoRa-1262 on the Cardputer-Adv: menu **Mesh / Comms → NightSignal**. It speaks Meshtastic on the air,
 unchanged, with stock Meshtastic nodes and with NightSignal and NightGlass.
 
-**1.3 froze a real Cardputer at power-on. 1.3.1 is the fix, 1.3.2 corrects its stack check, 1.3.3 brings a newer message core. 1.3.3 started well on a real device and later froze among Evil's tools; 1.3.4 closes what was open there (see "Tools and the service"), 1.3.5 brings the core of NightSignal 1.3, and 1.3.6 that of 1.4 with last heard and the path test (that is the standalone 1.4; this module's own 1.4 adds the volume and the mutes). Neither these four nor 1.4 have been tried on a device yet:** it builds, and the
+**1.3 froze a real Cardputer at power-on. 1.3.1 is the fix, 1.3.2 corrects its stack check, 1.3.3 brings a newer message core. 1.3.3 started well on a real device and later froze among Evil's tools; 1.3.4 closes what was open there (see "Tools and the service"), 1.3.5 brings the core of NightSignal 1.3, and 1.3.6 that of 1.4 with last heard and the path test (that is the standalone 1.4; this module's own 1.4 adds the volume and the mutes). None of the last four (1.3.4, 1.3.5, 1.3.6 and 1.4) has been tried on a device yet:** it builds, and the
 computer-side tests pass on macOS and Linux, now with the radio code and RadioLib on a simulated chip.
 
 ## What it does
@@ -234,7 +234,7 @@ The service takes about 40 KB, 28 KB of it in one block: the node 28.6, its file
 takes them at power-on, before WiFi splits the memory.
 
 **Stack (corrected in 1.3.2).** The node runs on the stack of whatever tool gives it its turn: 8 KB in all. Read from the firmware file,
-a turn needs up to **5.5 KB**: a private message whose sender's key has to be looked up on the card before the acknowledgement. The
+a turn needs up to **5.5 KB** (5,632 bytes in 1.4, 5,616 in 1.3.6): a private message whose sender's key has to be looked up on the card before the acknowledgement. The
 code alone is 3.3 KB of that, the card's driver the rest. Before each turn NightSignal now asks for 5.75 KB free; with less it waits
 for the next turn, and messages wait for the sender's next try. Two faults before 1.3.2:
 
@@ -318,7 +318,8 @@ keyboard, so this module would not be listed.
 7. **Last heard and the path test (1.3.6).** With a second node on, open the private conversation with it: "heard … ago" under the title. Press `h`:
    "It is on the air", with the way there and back. Switch the other one off, wait 30 seconds, Enter: after a minute "no answer". Then write a text
    while a test is still asking: it must go out as usual.
-8. **Sound (1.4).** `v` in NightSignal: `,` and `/` must be heard to change. Switch *Mute public* on and have the other node write on the channel, then to
+8. **Sound (1.4).** First switch Evil's own sound on (Settings → Enable Sound; it is off on a new card, and then only urgent messages
+   beep). `v` in NightSignal: `,` and `/` must be heard to change. Switch *Mute public* on and have the other node write on the channel, then to
    you alone: only the second beeps, both show. Leave NightSignal and repeat in the menu: the banner of the first has a crossed speaker. Send a text with
    a bell (the bell in the Meshtastic app's quick messages): loud. Switch off and on: the settings are still there.
 9. Start the captive portal and see whether `M:` turns to `M:-`; stop it, and it should come back.
