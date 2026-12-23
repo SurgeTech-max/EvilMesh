@@ -190,6 +190,7 @@ static void news() {
   Guard g("telling of a message");
   meshnode::News w;
   if (s_viewing || !meshnode::takeNews(&w)) return;
+  meshnode::Step step("the beep");
   boardBeep(w.bell ? 2700 : 1900, w.bell ? 700 : 100);
   char nm[40];
   mtmNodeName(meshnode::mesh(), w.from, nm, sizeof(nm));

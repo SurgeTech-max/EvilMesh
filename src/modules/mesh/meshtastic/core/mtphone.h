@@ -28,7 +28,7 @@ static const int MTP_FRAME_MAX = 512;                 // the longest FromRadio (
 // (1.45.1) What the app is told: the Meshtastic release this is checked against (tools/mt_phone_check, with classes of
 // 2.7 and 2.8), then ".ns" and NightSignal's version (NightGlass: ".ng"). The fourth part is needed: the iOS app keeps only what comes
 // before the last dot (plain "2.7.26" would read as 2.7 and keep the update notice). Was "2.6.11.ng134" up to 1.45.
-static const char* const MTP_FW_VERSION = "2.7.26.ns121";
+static const char* const MTP_FW_VERSION = "2.7.26.ns13";
 // DeviceMetadata.excluded_modules (1.46): every module and page this device does not have, so that the apps hide them:
 // all of 0x0001 (MQTT) to 0x1000 (people counter) but telemetry (0x20) and canned messages (0x40, the quick messages); network (0x4000); the status message (0x8000).
 static const uint32_t MTP_EXCLUDED_MODULES = 0xDD9E;   // (1.46: and MQTT 0x1, through the phone, and neighbour info 0x200)

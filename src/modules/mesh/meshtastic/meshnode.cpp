@@ -37,7 +37,7 @@ static const uint32_t CHAT_OLD_MAX = 1000000;       // then it is put aside unde
 static const char* const LOG_PATH = "/meshtastic/log.txt";
 static const char* const LOG_OLD = "/meshtastic/log_old.txt";
 static const uint32_t LOG_MAX = 64 * 1024;
-static const int LOG_BUF = 2048;
+static const int LOG_BUF = 2048, LOG_LINE = 280;
 static const uint32_t LOG_QUIET_MS = 4000;
 static const uint32_t STORE_EVERY_MS = 5 * 60 * 1000;
 static const uint32_t STOP_MS = 1500;               // stopping: after this no other file is begun (the old ones stay whole)
@@ -46,6 +46,8 @@ static const int NODES_FILE = 64;                   // nodes in nodes.txt (Night
 static const int CHAT_ROOM = 8;                     // texts kept free of the file of older ones: the last 8
 
 struct Seen { uint32_t from, id, hash; };         // a text of the older file (loadChat)
+// What kept the loop in a stretch of time: the longest gap between two looks at the radio, and the slowest Step.
+struct Stretch { uint32_t gapMs, stepMs, stepEnd; const char* step; };
 struct Node {
   uint32_t myNum = 0;
   char longName[40] = "", shortName[5] = "";
@@ -73,7 +75,9 @@ struct Node {
   // the log
   char log[LOG_BUF] = "";
   int logLen = 0;
-  uint32_t logLost = 0, watchSeq = 0, damagedSeen = 0, scansSeen = 0, scansBusySeen = 0, loopLastMs = 0, loopGapMax = 0;
+  uint32_t logLost = 0, watchSeq = 0, damagedSeen = 0, scansSeen = 0, scansBusySeen = 0;
+  uint32_t loopLastMs = 0, stretchFrom = 0;
+  Stretch loop = {}, beforeTx = {};                 // the stretch now measured, and the one before the packet watched
   char way[28], as[24];
   // clock and place
   gpsx::GpsCore gps;
@@ -183,20 +187,23 @@ static bool putLine(fs::File& f, int len) {         // N->line, `len` long
 // to direct messages. Node numbers and packet ids only. To the card only while the radio is quiet.
 static void logLine(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 static void logLine(const char* fmt, ...) {
-  char line[200];
+  char* const line = N->log + N->logLen;            // (written in its place: nothing of it on the stack)
+  const int left = LOG_BUF - N->logLen, cap = left < LOG_LINE ? left : LOG_LINE;
+  if (left < 40) { N->logLost++; return; }
   const uint32_t now = millis(), u = unixNow();
-  int n = u ? snprintf(line, sizeof(line), "%lu %02lu:%02lu:%02lu ", (unsigned long)now, (unsigned long)(u / 3600 % 24),
+  int n = u ? snprintf(line, (size_t)cap, "%lu %02lu:%02lu:%02lu ", (unsigned long)now, (unsigned long)(u / 3600 % 24),
                        (unsigned long)(u / 60 % 60), (unsigned long)(u % 60))
-            : snprintf(line, sizeof(line), "%lu --:--:-- ", (unsigned long)now);
+            : snprintf(line, (size_t)cap, "%lu --:--:-- ", (unsigned long)now);
   va_list ap;
   va_start(ap, fmt);
-  n += vsnprintf(line + n, sizeof(line) - (size_t)n - 1, fmt, ap);
+  n += vsnprintf(line + n, (size_t)(cap - n - 1), fmt, ap);
   va_end(ap);
-  if (n > (int)sizeof(line) - 2) n = (int)sizeof(line) - 2;
+  if (n > cap - 2) {
+    if (cap < LOG_LINE) { line[0] = 0; N->logLost++; return; }   // the buffer is full
+    n = cap - 2;
+  }
   line[n++] = '\n';
   line[n] = 0;
-  if (N->logLen + n >= LOG_BUF) { N->logLost++; return; }
-  memcpy(N->log + N->logLen, line, (size_t)n + 1);
   N->logLen += n;
 }
 static fs::File openLog() {
@@ -240,6 +247,7 @@ static void logFlush(bool force) {
     for (int i = 0; !full && i < MT_TXQ; i++)
       if (M->tx[i].used && M->tx[i].tries < mtmTriesOf(&M->tx[i]) && (int32_t)(M->tx[i].nextMs - now) < 1500) return;
   }
+  Step step("log to the card");
   fs::File f = openLog();
   if (!f) return;
   f.write((const uint8_t*)N->log, (size_t)N->logLen);
@@ -269,6 +277,27 @@ static const char* portName(uint8_t p) {
     return p == MT_PORT_TEXT ? "text" : p == MT_PORT_ROUTING ? "ack" : p == MT_PORT_NODEINFO ? "card" : p == MT_PORT_POSITION ? "position" : "other";
 }
 
+// The log tells two stretches of each packet apart (NightSignal 1.3): before it, since the last such line, and while it was on the
+// air. The gap and the step of a stretch are started and taken together, so a step is never longer than its gap.
+Step::Step(const char* n) : name(n), t0(millis()) {}
+Step::~Step() {
+  if (!N) return;
+  const uint32_t now = millis(), d = now - ((int32_t)(N->stretchFrom - t0) > 0 ? N->stretchFrom : t0);
+  if (d >= 20 && d > N->loop.stepMs) { N->loop.stepMs = d; N->loop.step = name; N->loop.stepEnd = now; }
+}
+static void loopLook() {
+  const uint32_t now = millis();
+  if (now - N->loopLastMs > N->loop.gapMs) N->loop.gapMs = now - N->loopLastMs;
+  N->loopLastMs = now;
+}
+static Stretch stretchEnd() {                       // what was measured up to now; the next stretch begins
+  loopLook();
+  const Stretch s = N->loop;
+  N->loop = {};
+  N->stretchFrom = N->loopLastMs;
+  return s;
+}
+
 // The events the mesh logic left (lib/cpcore/mtmesh.h), as lines.
 static void logEvents() {
     MtEvent e;
@@ -288,6 +317,7 @@ static void logEvents() {
                     logLine("tx %s to !%08lx id %08lx try %u ch %u%s%s%s%s", portName(e.port), peer, id, e.tryNo, e.ch, e.pki ? " private" : "",
                             e.fromPhone ? " from app" : "", wayOut(e), sentAs(e));
                 N->watchSeq = meshradio::sentCount() + 1;               // sent right after this (radioLoop)
+                N->beforeTx = stretchEnd();
                 break;
             case MTE_ACKED:
                 logLine("ACKED %s id %08lx by !%08lx, %lu ms after try %u (%d dBm, %d dB)%s", portName(e.port), id, peer, ref, e.tryNo, e.rssi, e.snr, wayIn(e));
@@ -351,11 +381,19 @@ static void logTiming() {
   const meshradio::Sent s = meshradio::lastSent();
   if (!N->watchSeq || s.seq < N->watchSeq) return;
   const uint32_t sc = meshradio::scans(), sb = meshradio::scansBusy();
-  logLine("  on the air %lu ms; listening again %d ms after it ended%s (longest loop gap %lu ms); %lu scans before it, %lu busy", (unsigned long)s.airMs,
-          s.lateMs, s.ok ? "" : ", SEND FAILED", (unsigned long)N->loopGapMax, (unsigned long)(sc - N->scansSeen), (unsigned long)(sb - N->scansBusySeen));
+  const Stretch on = stretchEnd(), &pre = N->beforeTx;
+  char onStep[56] = "", preStep[80] = "";
+  if (on.step) snprintf(onStep, sizeof(onStep), "; slowest step: %s, %lu ms", on.step, (unsigned long)on.stepMs);
+  if (pre.step) {
+    const int32_t ago = (int32_t)(N->lastSendMs - pre.stepEnd);   // (a key looked up for this very packet ends just after: 0)
+    snprintf(preStep, sizeof(preStep), "; slowest step: %s, %lu ms, ended %ld.%ld s earlier", pre.step, (unsigned long)pre.stepMs,
+             ago > 0 ? (long)(ago / 1000) : 0l, ago > 0 ? (long)(ago % 1000 / 100) : 0l);
+  }
+  logLine("  on the air %lu ms; listening again %d ms after it ended%s; meanwhile: longest loop gap %lu ms%s; before it: longest loop gap %lu ms%s; %lu scan%s, %lu busy",
+          (unsigned long)s.airMs, s.lateMs, s.ok ? "" : ", SEND FAILED", (unsigned long)on.gapMs, onStep, (unsigned long)pre.gapMs, preStep,
+          (unsigned long)(sc - N->scansSeen), sc - N->scansSeen == 1 ? "" : "s", (unsigned long)(sb - N->scansBusySeen));
   N->scansSeen = sc;
   N->scansBusySeen = sb;
-  N->loopGapMax = 0;
   N->watchSeq = 0;
 }
 
@@ -571,6 +609,7 @@ static bool keyLine(const char* line, uint32_t* num, uint8_t* ch, uint8_t key[32
   return unhex32(sp + 3, key);
 }
 static bool keyStoreLookup(void*, uint32_t num, uint8_t key[32], uint8_t* ch) {
+  Step step("key looked up on the card");
   fs::File f = openRead(KEYS_PATH);
   char line[100];
   bool more = f, found = false;
@@ -645,6 +684,7 @@ static bool endsOpen(const char* path) {            // the last line has no end 
   return c != '\n';
 }
 static void savePeerKeys() {
+  Step step("keys to the card");
   N->keysSaved = M->keysLearned;
   if (N->keyLines >= KEYS_MAX || !storage().exists(KEYS_PATH)) { saveAllKeys(); return; }
   for (int i = 0; i < M->nNodes; i++) {
@@ -692,6 +732,7 @@ static void keepTexts(int upto) {
   int due = 0;
   for (int i = 0; i < upto; i++) due += !M->chat[i].kept;
   if (!due || !storage().sdOk()) return;
+  Step step("older texts to the card");
   const bool cut = endsOpen(CHAT_OLD_PATH);
   fs::File f = storage().open(CHAT_OLD_PATH, FILE_APPEND);
   if (f && f.size() > CHAT_OLD_MAX) {
@@ -768,6 +809,7 @@ static void chatLine(const char* l) {
 }
 
 static bool saveNodes() {
+  Step step("nodes to the card");
   fs::File f = beginFile(NODES_PATH);
   if (!f) return false;
   int idx[MT_NODES];
@@ -805,6 +847,7 @@ static bool saveNodes() {
   return finishFile(f, NODES_PATH, ok);
 }
 static bool saveChat() {
+  Step step("chat to the card");
   fs::File f = beginFile(CHAT_PATH);
   if (!f) return false;
   bool ok = true;
@@ -884,6 +927,7 @@ static void radioLoop(bool waitForAck) {
   if (gap || hold || !meshradio::up() || !meshradio::dutyAllows(255, false)) return;
   M->quiet = meshradio::dutyLimited() && !meshradio::dutyAllows(60, true);   // half the hour's share used: only what was asked for
   const int len = mtmNextTx(M, now, unixNow(), N->frame, sizeof(N->frame));   // (also when nothing is due: its bookkeeping)
+  if (len > 0) logTiming();                         // the packet before, if just over: its line before this one starts
   logEvents();                                      // now: a frame's timing is the next send's
   if (len <= 0) return;
   mlLbtSent(&N->lbt);
@@ -1005,6 +1049,7 @@ Start startStep() {
       mtmSetRelay(M, N->relay);
       if (!mtmSetSigning(M, N->sign)) Serial.printf("[NightSignal] signing left off: not enough memory (%u bytes needed)\n", (unsigned)ed25519WorkBytes());
       N->ready = true;
+      N->loopLastMs = N->stretchFrom = now;
       N->step++;
       logNow("start: %s as node !%08lx, %s %s, %d channels, %d nodes and %d messages from the card", meshradio::up() ? "listening" : "on without a radio",
              (unsigned long)N->myNum, mtRegion(N->region)->name, presetName(), mtChCount(&M->chans), M->nNodes, M->nChat);
@@ -1056,8 +1101,7 @@ void poll(bool waitForAck) {
   pollGps();
   radioLoop(waitForAck);
   const uint32_t now = millis();
-  if (N->loopLastMs && now - N->loopLastMs > N->loopGapMax) N->loopGapMax = now - N->loopLastMs;
-  N->loopLastMs = now;
+  loopLook();
   logEvents();
   logTiming();
   logFlush(false);

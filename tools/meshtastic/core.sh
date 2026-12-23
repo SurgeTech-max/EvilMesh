@@ -25,6 +25,7 @@ case "$CMD" in
 check)
   out "$WAS" "$TMP/core"
   patch -s -d "$TMP" -p1 < $MOD/core.patch
+  rm -f "$TMP"/core/*.orig                          # (left by patch where lines have moved)
   cp $CORE/scratch.h $CORE/scratch.cpp "$TMP/core/"
   diff -r "$TMP/core" $CORE || { echo "NOT the same: lines with > are only here (then: core.sh patch)"; exit 1; }
   echo "core = NightSignal ${WAS:0:7} + core.patch" ;;

@@ -207,6 +207,36 @@ static void scenario(const std::string& s) {
     if (frozen || !restarted) return;
     mode = GOOD; HardwareSerial::wait = nullptr; beepWait = nullptr; meshnode::stop(); resetReason = ESP_RST_PANIC; longest = 0; restarted = false;
     call([] { meshservice::begin(); }); frames(20000); CHECK(!meshservice::running() && longest <= 50 && logged(s == "hangback" ? "responding at 'a tool ends'" : s == "hangbeep" ? "responding at 'telling" : "responding at 'a tool opens'"), "%s", slurp("/meshtastic/log.txt").c_str());
+  } else if (s == "txlog") {                        // the log of a private text: what kept the loop before a packet, and while it was on the air
+    boot(GOOD); frames(8000); CHECK(meshservice::running()); const char* why = "";
+    CHECK(meshnode::sendText("timed", 0x9abc0001, 0, 0, false, &why) && meshnode::sendText("at once after it", 0x9abc0002, 0, 0, false, &why));
+    bool was = false; int n = 0;
+    for (int i = 0; i < 12000; i++) {
+      const bool now = meshradio::busy();
+      if (now && !was) { n++; simMs += n == 3 ? 3000 : 250; }   // another tool keeps the loop while each packet is on the air; once until the next one is due
+      if (n == 4 && was && !now) { frames(300); simMs += 900; slowOpens = 100000; slowMs = 60; meshnode::mesh()->storeGen++; }   // longer after the second, and then a slow card
+      was = now; frames(10);
+    }
+    slowOpens = 0; meshservice::blockUntilRestart("done");
+    const std::string log = slurp("/meshtastic/log.txt"); int tx = 0, air = 0, both = 0, late = 0, step = 0, burst = 0, held = 0; size_t from = 0;
+    for (size_t to; (to = log.find('\n', from)) != std::string::npos; from = to + 1) {
+      const std::string l = log.substr(from, to - from); tx += l.find(" tx ") != std::string::npos; unsigned on = 0, pre = 0;
+      if (l.find("on the air") == std::string::npos) continue;
+      air++; const size_t m = l.find("meanwhile: longest loop gap "), b = l.find("before it: longest loop gap ");
+      if (m == std::string::npos || b == std::string::npos) continue;
+      sscanf(l.c_str() + m, "meanwhile: longest loop gap %u ms", &on); sscanf(l.c_str() + b, "before it: longest loop gap %u ms", &pre);
+      both++; held += on >= 250 && l.find(" busy", b) != std::string::npos; late += pre >= 900; burst += on >= 3000;
+      const size_t p = l.find("; slowest step: ", b); unsigned ms = 0; float ago = -1;
+      if (p != std::string::npos && l.find("to the card, ", p) != std::string::npos) { sscanf(l.c_str() + l.find("to the card, ", p), "to the card, %u ms, ended %f s earlier", &ms, &ago); step += ms >= 60 && ms <= pre && ago >= 0 && ago < 60; }
+    }
+    CHECK(tx >= 3 && air == tx && both == air && held >= air - 1 && late == 1 && burst == 1 && step >= 1, "%d packets, %d timed, %d with both stretches, %d held, %d after the wait, %d with the card's step\n%s", tx, air, both, held, late, step, log.c_str());
+  } else if (s == "logfull") {                      // log.txt cannot be written for long: the buffer fills up, and what is kept of it is whole lines
+    boot(GOOD); frames(8000); const std::string p = at("/meshtastic/log.txt"); unlink(p.c_str()); mkdir(p.c_str(), 0755); const char* why = "";
+    for (int i = 0; i < 40; i++) { meshnode::sendText("more", 0x9abc0001u + (uint32_t)(i % 7), 0, 0, false, &why); frames(20000); }
+    rmdir(p.c_str()); frames(60000); meshservice::blockUntilRestart("done");
+    const std::string log = slurp("/meshtastic/log.txt"); int lines = 0, whole = 0; size_t from = 0;
+    for (size_t to; (to = log.find('\n', from)) != std::string::npos; from = to + 1) { lines++; whole += isdigit((unsigned char)log[from]) && to - from < 279 && log.find(' ', from) < to; }
+    CHECK(!frozen && !restarted && logged("lines did not fit in the buffer") && lines > 12 && whole == lines && from == log.size() && log.find('\0') == std::string::npos, "%d lines, %d whole\n%s", lines, whole, log.c_str());
   } else if (s == "locked") {                       // a wait nothing of ours can end: the guard restarts, and then it is off
     boot(BUS_LOCKED); frames(UP_WITHIN);
     CHECK(!frozen && restarted && longest <= 10100, "frozen %d, restarted %d, %u ms", frozen, restarted, longest);

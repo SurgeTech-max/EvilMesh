@@ -41,6 +41,10 @@ struct News { bool priv, bell; uint8_t ch; uint32_t from; };
 bool takeNews(News* out);
 const char* takeNote();                             // something to tell on the screen, or null
 
+// Something that may hold the main loop, for the log of private texts: it names the slowest one before a packet and while it was
+// on the air. Only while the node is there; a tool that keeps the loop has no name in it, only its gap.
+struct Step { const char* name; uint32_t t0; explicit Step(const char* n); ~Step(); };
+
 void printStatus(const char* when);                 // the line for the serial log: heap, stack, radio, nodes
 
 }  // namespace meshnode

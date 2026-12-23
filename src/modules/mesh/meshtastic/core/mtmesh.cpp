@@ -2511,6 +2511,7 @@ MtRx mtmOnFrame(MtMesh* m, const uint8_t* f, int n, int rssi, float snr, uint32_
             const MtWpIn k = mtmWaypointIn(m, &w, a.from, pki ? 0 : ch, nowMs, unixNow);
             m->wpLast = (uint8_t)k;
             m->wpLastId = w.id;
+            m->wpToMe = a.to == m->myNum;
             if (k == MTW_ADDED || k == MTW_UPDATED || k == MTW_DELETED) res = MTR_WAYPOINT;
         }
     } else if (d.portnum == MT_PORT_TRACEROUTE && (a.to == m->myNum || (a.to == MT_BROADCAST && a.hopLimit == a.hopStart))) {

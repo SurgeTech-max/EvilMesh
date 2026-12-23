@@ -22,6 +22,6 @@ $CC "$OUT/o/test.o" $ours -o "$OUT/test" || exit 1
 $CC "$OUT/o/boot_test.o" $ours $chip -o "$OUT/boot_test" || exit 1
 bad=0; pids=""
 "$OUT/test" "$OUT/card" & pids="$!"
-for s in good slow stuck silent midway aftertx diesup slowcard longturn leave bigfiles locked handoff handoffcard bounce hangstop hanggps hangback hangbeep; do mkdir -p "$OUT/card_$s"; "$OUT/boot_test" "$OUT/card_$s" $s & pids="$pids $!"; done
+for s in good slow stuck silent midway aftertx diesup slowcard longturn leave bigfiles locked handoff handoffcard bounce hangstop hanggps hangback hangbeep txlog logfull; do mkdir -p "$OUT/card_$s"; "$OUT/boot_test" "$OUT/card_$s" $s & pids="$pids $!"; done
 for p in $pids; do wait $p || bad=1; done
 exit $bad

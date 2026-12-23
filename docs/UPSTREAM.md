@@ -13,12 +13,20 @@ Fixes flow **NightGlass → NightSignal → here**. Fix the core in NightSignal,
 | Taken | NightSignal commit | What came with it | In |
 |---|---|---|---|
 | first | `569a8ac`, 1.2 | NightGlass 1.46.1's delivery and 1.47's list of conversations | the first version here |
-| 22 December 2026 | **`62d2212`, 1.2.1** | NightGlass 1.47.1 (`a9b9e8a`): private texts and their confirmations get past a second relay | 1.3.3 |
+| 22 December 2026 | `62d2212`, 1.2.1 | NightGlass 1.47.1 (`a9b9e8a`): private texts and their confirmations get past a second relay | 1.3.3 |
+| 23 December 2026 | **`599dede`, 1.3** | NightGlass 1.47.2 and 1.48: in the core one new field (a waypoint sent to this node alone) and the version told to the phone app; in the adapter the log of private texts | 1.3.5 |
 
 **What 1.2.1 needed here.** `core.patch` fitted as it was; no new `MT_WORK`; the node's block grew by 272 bytes, to 29,000 (`NODE_BLOCK` in
 `meshservice.cpp` must stay above it). In the adapter: `cardHold` in `meshnode.cpp` (nothing goes to the card by itself in the second before
 a try), the new packet id in the log, and in `meshservice.cpp` the nodes that know the new tries are remembered over a pause. Not
 taken: the phone app's part (no Bluetooth here), and the waiting of NightSignal's own other logs.
+
+**What 1.3 needed here.** `core.patch` fitted; its line numbers were renewed. No new `MT_WORK`, and the node's block is still 29,000 bytes.
+Nothing in the core changes what is sent, or when. 1.47.2's new log fields are not in the core but in NightSignal's `src/mtapp.cpp`, so
+they were written into `meshnode.cpp`: what kept the loop before a packet and while it was on the air (module docs, "The log of
+private texts"). **Not used here:** `wpToMe` (it only picks a mute for the waypoint's sound; waypoints make none here) and the
+phone app's version (no Bluetooth). **Not taken:** the Sound page, the mutes and `lib/cpcore/sound` (Evil has its own beeps; a
+`SOUND:` line is in `/wxconf.txt`, which this module never opens), and the battery part of 1.47.2 (Evil reads its own battery).
 
 ## Steps
 
@@ -64,7 +72,8 @@ For each file `news` lists on the left, compare its change with the place on the
 | `src/mtapp.cpp`, `cardHold` | `meshnode.cpp`, `cardHold` | when the card may be written |
 | `src/mtapp.cpp`, files | `meshnode.cpp`: `confLine`, `ownKey`, `savePeerKeys`, `saveNodes`, `chatLine` | new lines or files on the card. The formats must stay the same: the card is shared |
 | `src/mtapp.cpp`, screens | `meshtastic.cpp` | new message states or reasons (`MTC_`, `MTW_`) |
-| `src/mtapp.cpp`, `logEvents` | `meshnode.cpp`, `logEvents` | new `MtEvent` kinds |
+| `src/mtapp.cpp`, `logEvents`, `logTimings` | `meshnode.cpp`, `logEvents`, `logTiming` | new `MtEvent` kinds, new fields in a line |
+| `pwr::Step` in `src/` | `meshnode::Step` | new names of slow steps |
 | `src/meshapp.cpp`, `poll` | `meshnode.cpp`, `radioLoop` | the order: receive, acknowledge, gap, listen, send |
 | `src/lora.cpp` | `meshradio.cpp` | any radio setting; **what goes on the air must be the same** |
 | `src/older.cpp`, `olderlog.h` | `meshnode.cpp`, `keepTexts`; `meshtastic.cpp`, `pages…` | the file of older messages |

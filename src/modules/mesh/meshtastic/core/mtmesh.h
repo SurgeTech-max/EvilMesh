@@ -550,6 +550,7 @@ struct MtMesh {
     uint32_t wpGen, wpLocked;
     uint8_t wpLast;                                   // MtWpIn of the last waypoint heard (for the app's log)
     uint32_t wpLastId;
+    bool wpToMe;                                      // (1.48) it was sent to this node alone
     // (1.43) this device's telemetry: what is sent (off by default), when, and the readings the caller gives
     bool teleDev, teleEnv;
     uint32_t teleEveryMs, teleDevDueMs, teleEnvDueMs;
