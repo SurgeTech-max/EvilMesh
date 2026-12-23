@@ -25,7 +25,7 @@ struct Conv { int v; uint32_t who; };
 struct Pages { Older o; OlderFile file; fs::File f; MtChat chat; char oldest[48]; bool first; };
 
 struct MeshtasticModule::Screens {
-  enum Page { LIST, CONV, NODES, INFO, OLDER } page = LIST, back = LIST;
+  enum Page { LIST, CONV, NODES, INFO, OLDER, PATH } page = LIST, back = LIST;
   Conv sel = {0, 0}, cur = {0, 0};                  // the row chosen on the list; the conversation open
   int scroll = 0, topScroll = 0, nodeSel = 0;
   char find[14] = "";                               // typed on the node list: only names or numbers with it are listed
@@ -34,6 +34,7 @@ struct MeshtasticModule::Screens {
   Conv draftTo = {0, 0};
   uint32_t draftReply = 0, draftReplyTo = 0;
   char note[56] = "";
+  char dmText[96];
   uint32_t noteMs = 0, drawnMs = 0;
   bool redraw = true;
   Conv newsAt = {0, 0};                             // where Tab goes: the last text announced
@@ -142,6 +143,13 @@ struct MeshtasticModule::Screens {
       char nm[48];
       if (priv) mtmNodeName(M, v.who, nm, sizeof(nm)); else snprintf(nm, sizeof(nm), "%d %s", v.v, chName(v.v));
       const int room = (x - 6) / 6;
+      if (priv) {                                   // last heard, where the whole name leaves room for it
+        char h[12], ago[24];
+        uint32_t secs;
+        bool mqtt;
+        mtHeardShort(h, sizeof(h), mtmLastHeard(M, v.who, millis(), meshnode::unixNow(), &secs, &mqtt), secs);
+        if (h[0] && snprintf(ago, sizeof(ago), "heard %s ago", h) + (int)strlen(nm) + 1 <= room) tag(ago, DIM);
+      }
       if ((int)strlen(nm) > room) strcpy(nm + room - 2, "..");
       put(6, y, priv ? YE : CY, nm, bg);
       char t[40], who[20] = "";
@@ -172,7 +180,7 @@ struct MeshtasticModule::Screens {
       default: return ' ';
     }
   }
-  const char* dmNote(const MtChat* c) {             // a direct message's state in words
+  const char* dmState(const MtChat* c) {            // a direct message's state in words
     if (c->to == MT_BROADCAST) return "";
     if (c->state == MTC_FAILED)
       return c->why == MTW_OLD_KEY ? " [refused: old key]" : c->why == MTW_WANTS_PRIVATE ? " [refused: needs key]"
@@ -180,6 +188,16 @@ struct MeshtasticModule::Screens {
     for (int i = 0; i < MT_TXQ; i++) if (M->tx[i].used && M->tx[i].keyWait && M->tx[i].id == c->id) return " [waiting for key]";
     if (c->state == MTC_HEARD) return c->unlocked ? " [relayed, no answer; unlocked]" : " [relayed, no answer yet]";
     return c->unlocked ? " [unlocked]" : "";
+  }
+  static bool unanswered(const MtChat* c) { return c->state == MTC_HEARD || (c->state == MTC_FAILED && c->why == MTW_NO_ACK); }
+  const char* dmNote(const MtChat* c) {             // beside the newest text without an answer also: when the other was last heard
+    const char* n = dmState(c);
+    if (c->to == MT_BROADCAST || !unanswered(c)) return n;
+    const uintptr_t at = (uintptr_t)c, from = (uintptr_t)M->chat;
+    if (at < from || at >= from + sizeof(M->chat)) return n;   // (the page of older texts gives a copy, not one of these)
+    for (const MtChat* x = &M->chat[M->nChat - 1]; x > c; x--) if (x->to == c->to && x->from == M->myNum && unanswered(x)) return n;
+    snprintf(dmText, sizeof(dmText), "%.*s; %s]", (int)strlen(n) - 1, n, meshnode::heardWords(c->to));
+    return dmText;
   }
   void chatText(const MtChat* c, char* buf, size_t cap) {
     const char* reply = c->replyId && !c->reaction ? "> " : "";
@@ -201,7 +219,7 @@ struct MeshtasticModule::Screens {
 
   void drawConv() {
     const bool priv = cur.v == PRIV, key = priv && mtmPkiFor(M, cur.who);
-    char title[48], nm[40] = "", buf[MT_TEXT_MAX + 96];
+    char title[48], nm[40] = "", buf[MT_TEXT_MAX + 128];
     const char* right = priv ? (key ? "only you two" : "no key yet") : mtChOpen(&M->chans, cur.v) ? "anyone can read" : "own key";
     Color col = key ? GR : DIM;
     if (!meshradio::up()) { right = meshradio::why(); col = RD; }
@@ -209,7 +227,13 @@ struct MeshtasticModule::Screens {
     else snprintf(title, sizeof(title), "CHANNEL %d %s", cur.v, chName(cur.v));
     title[37 - (int)strlen(right)] = 0;
     header(title, right, col);
-    const int wide = 36, rows = composing ? 9 : 13, top = 16;   // (the last two columns are the padlock's and the tick's)
+    const int wide = 36, rows = (composing ? 9 : 13) - priv, top = 16 + 8 * priv;   // (the last two columns are the padlock's and the tick's)
+    if (priv) {                                     // is it on the air?
+      bool lately;
+      const char* w = meshnode::heardWords(cur.who, &lately);
+      put(6, 15, lately ? GR : DIM, w);
+      if (strlen(w) <= 26) put(g.width() - 6 - 11 * 6, 15, DIM, "h=path test");
+    }
     int nl = 0;
     for (int i = 0; i < M->nChat; i++) if (inConv(&M->chat[i], cur)) { chatText(&M->chat[i], buf, sizeof(buf)); nl += linesOf(buf, wide); }
     topScroll = nl > rows ? nl - rows : 0;
@@ -281,7 +305,7 @@ struct MeshtasticModule::Screens {
     }
     if (!s->inConv(&c, s->cur)) return 0;
     *jd = c.unixT ? c.unixT / 86400.0 + 2440587.5 : 0;
-    char buf[MT_TEXT_MAX + 96];
+    char buf[MT_TEXT_MAX + 128];
     s->chatText(&c, buf, sizeof(buf));
     return olderWrap(buf[0] == ' ' ? buf + 1 : buf, s->chatCol(&c), out, cap);
   }
@@ -357,8 +381,10 @@ struct MeshtasticModule::Screens {
       const int y = 16 + i * 10;
       const Color bg = top + i == nodeSel ? HL : BG;
       if (bg == HL) g.fillRect(2, y - 1, g.width() - 4, 10, HL);
-      const bool dated = r->heard || (un && r->heardUnix);
-      const unsigned long ago = r->heard ? (now - r->heardMs) / 1000 : un > r->heardUnix ? un - r->heardUnix : 0;
+      uint32_t secs;
+      bool mqtt;
+      const bool dated = mtmLastHeard(M, r->num, now, un, &secs, &mqtt);   // (the same as in the conversation)
+      const unsigned long ago = secs;
       char when[12], hops[6] = "?", nm[40];
       if (!dated) snprintf(when, sizeof(when), "old");   // from the card, no clock yet
       else if (ago >= 172800) snprintf(when, sizeof(when), "%lud", ago / 86400);
@@ -423,6 +449,73 @@ struct MeshtasticModule::Screens {
     footer("ESC = back");
   }
 
+  // ---- the path test (h in a private conversation): Meshtastic's own traceroute, asked once
+  void pathAsk() {
+    if (!meshradio::up()) { say("the radio is not on"); return; }
+    const int r = mtmPathAsk(M, cur.who, millis());
+    char t[40];
+    if (r > 0) { snprintf(t, sizeof(t), "asked just now: again in %d s", r); say(t); }
+    else if (r == -1) say("wait: texts are still going out");
+  }
+  void openPath() {                                 // asked at once, unless there is a result to look at
+    page = PATH;
+    const MtPath& p = M->path;
+    if (p.to != cur.who || p.state == MTPA_NONE || (p.state != MTPA_ASKED && millis() - p.doneMs >= 600000)) pathAsk();
+  }
+  void drawPath() {
+    const MtPath& p = M->path;
+    const uint8_t st = p.to == cur.who ? p.state : (uint8_t)MTPA_NONE;
+    const bool wait = st == MTPA_ASKED, answered = st == MTPA_ANSWERED || st == MTPA_REFUSED;
+    char nm[40], title[48], b[230];
+    mtmNodeName(M, cur.who, nm, sizeof(nm));
+    snprintf(title, sizeof(title), "PATH TO %s", nm);
+    const char* right = wait ? "asking" : answered ? "answered" : st == MTPA_NO_ANSWER ? "no answer" : "";
+    Color col = answered ? GR : wait ? DIM : OR;
+    if (!meshradio::up()) { right = meshradio::why(); col = RD; }
+    title[37 - (int)strlen(right)] = 0;
+    header(title, right, col);
+    int y = 16;
+    const auto para = [&](Color c, const char* s) {  // a line, or several: broken between words
+      while (*s && y < 122) {
+        const int k = lineOf(s, 38);
+        putf(6, y, c, BG, "%.*s", k, s);
+        s += k;
+        while (*s == ' ') s++;
+        y += 9;
+      }
+      y += 3;
+    };
+    bool lately;
+    const char* h = meshnode::heardWords(cur.who, &lately);
+    para(lately ? GR : DIM, h);
+    const auto way = [&](const char* what) { const int n = snprintf(b, sizeof(b), "%s: ", what);
+      if (p.copies && !p.r.nTowards && !answered) snprintf(b + n, sizeof(b) - (size_t)n, "you > ..%02x", p.lastRelay);
+      else meshnode::pathWay(b + n, (int)sizeof(b) - n, M->myNum, p.r.towards, p.r.nTowards, p.r.snrTowards, p.r.nSnrTowards, answered ? p.to : 0, false);
+      para(CY, b); };
+    if (st == MTPA_ANSWERED) {
+      snprintf(b, sizeof(b), "It is on the air: answered after %lu s.", (unsigned long)((p.doneMs - p.ms + 500) / 1000));
+      para(WHT, b);
+      way("There");
+      const int n = snprintf(b, sizeof(b), "Back: ");
+      meshnode::pathWay(b + n, (int)sizeof(b) - n, p.to, p.r.back, p.r.nBack, p.r.snrBack, p.r.nSnrBack, M->myNum, false);
+      para(CY, b);
+      if (y < 104) para(DIM, "Numbers: how well each heard it (dB).");
+    } else if (st == MTPA_REFUSED) para(WHT, "It is on the air: it answered, but told no route.");
+    else if (st == MTPA_NONE) para(DIM, "Enter = ask the mesh for the way to it.");
+    else if (!p.sent) para(wait ? WHT : OR, wait ? "Waiting for a free channel to ask." : "Not sent: the channel was busy, or the hour's sending limit is reached.");
+    else {
+      if (wait) { snprintf(b, sizeof(b), "Asked %lu s ago (waits %lu s).", (unsigned long)((millis() - p.ms) / 1000), (unsigned long)(MT_PATH_WAIT_MS / 1000)); para(WHT, b); }
+      if (p.copies) {
+        way(wait ? "Got so far" : "Last seen at");
+        if (!wait) para(DIM, "Relays further on are not heard here, so it may have got further. One question can get lost: ask again before you take it for switched off.");
+      } else {
+        para(wait ? DIM : OR, wait ? "No relay heard passing it on yet." : "No relay was heard passing it on: it may not have left your surroundings.");
+        if (!wait) para(DIM, "One question can get lost: ask again, or from a higher place.");
+      }
+    }
+    footer(wait ? "ESC=back (it goes on)" : "Enter=ask again  ESC=back");
+  }
+
   void draw() {
     drawnMs = millis();
     redraw = false;
@@ -430,6 +523,7 @@ struct MeshtasticModule::Screens {
     else if (page == CONV) drawConv();
     else if (page == NODES) drawNodes();
     else if (page == INFO) drawInfo();
+    else if (page == PATH) drawPath();
     else drawOlder();
   }
 
@@ -484,6 +578,7 @@ struct MeshtasticModule::Screens {
     else if (nav == Nav::DOWN) scroll--;
     else if (k == 'n') openNodes();
     else if (k == 'i') openInfo();
+    else if ((k == 'h' || k == 'H') && cur.v == PRIV) openPath();
     else if (k == 'p') {                            // the next conversation of the list
       Conv c[CONVS];
       const int n = convs(c);
@@ -504,6 +599,10 @@ struct MeshtasticModule::Screens {
     else if (nav == Nav::SELECT) {
       if (nodeSel < nodesFound(idx)) { openConv({PRIV, M->nodes[idx[nodeSel]].num}); compose(); }
     } else if (k >= 32 && k < 127 && n + 1 < sizeof(find)) { find[n] = k; find[n + 1] = 0; nodeSel = 0; }
+  }
+  void keysPath(Nav nav) {
+    if (nav == Nav::BACK) page = CONV;
+    else if (nav == Nav::SELECT && !(M->path.state == MTPA_ASKED && M->path.to == cur.who)) pathAsk();
   }
   void keysOlder(Nav nav) {
     if (nav == Nav::BACK) closeOlder();
@@ -581,6 +680,7 @@ Tick MeshtasticModule::loop(Context& ctx) {
     else if (s.page == Screens::CONV) s.keysConv(nav, k);
     else if (s.page == Screens::NODES) s.keysNodes(nav, k);
     else if (s.page == Screens::OLDER) s.keysOlder(nav);
+    else if (s.page == Screens::PATH) s.keysPath(nav);
     else if (nav == Nav::BACK || k == 'i') s.page = s.back;
   }
   if (s.redraw || millis() - s.drawnMs >= 1000) s.draw();

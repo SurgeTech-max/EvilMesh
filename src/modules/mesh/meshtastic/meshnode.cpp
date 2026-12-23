@@ -65,6 +65,7 @@ struct Node {
   // what is saved
   uint32_t keysSaved = 0, keysSaveMs = 0, storeSaved = 0, storeSaveMs = 0, cardQuietMs = 0, oldMs = 0;
   int keyLines = 0;
+  uint32_t keyKnown = 0, keyLast = 0, keySumMs = 0; // keys heard that the card has already: told of in the log as a sum
   bool chatDue = false;                             // a text came or went: chat.txt within seconds, not minutes
   uint32_t chatMs = 0;
   // the radio's loop
@@ -78,7 +79,7 @@ struct Node {
   uint32_t logLost = 0, watchSeq = 0, damagedSeen = 0, scansSeen = 0, scansBusySeen = 0;
   uint32_t loopLastMs = 0, stretchFrom = 0;
   Stretch loop = {}, beforeTx = {};                 // the stretch now measured, and the one before the packet watched
-  char way[28], as[24];
+  char way[28], as[24], words[48], path[180];       // (off the stack: logEvents runs deep)
   // clock and place
   gpsx::GpsCore gps;
   bool gpsHeld = false;                             // another tool has its serial port
@@ -274,7 +275,41 @@ static const char* sentAs(const MtEvent& e) {      // a text sent again goes und
   return N->as;
 }
 static const char* portName(uint8_t p) {
-    return p == MT_PORT_TEXT ? "text" : p == MT_PORT_ROUTING ? "ack" : p == MT_PORT_NODEINFO ? "card" : p == MT_PORT_POSITION ? "position" : "other";
+    return p == MT_PORT_TEXT ? "text" : p == MT_PORT_ROUTING ? "ack" : p == MT_PORT_NODEINFO ? "card" : p == MT_PORT_POSITION ? "position" : p == MT_PORT_TRACEROUTE ? "path" : "other";
+}
+const char* heardWords(uint32_t num, bool* lately) {
+  uint32_t secs;
+  bool mqtt;
+  const bool known = mtmLastHeard(M, num, millis(), unixNow(), &secs, &mqtt);
+  if (lately) *lately = known && secs < MT_HEARD_LATELY_S;
+  mtHeardWords(N->words, sizeof(N->words), known, secs, mqtt);
+  return N->words;
+}
+static const char* heardWhat(const MtEvent& e) {    // what a packet of a partner's was (MTE_HEARD)
+  const char* to = e.err == 0 ? "to everyone" : e.err == 1 ? "to this device" : "to another node";
+  if (!e.ref) snprintf(N->words, sizeof(N->words), e.pki ? "a private packet %s" : "one on an unknown channel %s", to);
+  else if (e.ref == MT_PORT_TELEMETRY) snprintf(N->words, sizeof(N->words), "telemetry %s", to);
+  else if (e.ref == MT_PORT_WAYPOINT) snprintf(N->words, sizeof(N->words), "waypoint %s", to);
+  else if (e.ref < 256 && strcmp(portName((uint8_t)e.ref), "other")) snprintf(N->words, sizeof(N->words), "%s %s", portName((uint8_t)e.ref), to);
+  else snprintf(N->words, sizeof(N->words), "port %lu %s", (unsigned long)e.ref, to);
+  return N->words;
+}
+void pathWay(char* out, int cap, uint32_t from, const uint32_t* hop, int n, const int8_t* snr, int ns, uint32_t to, bool numbers) {
+  out[0] = 0;
+  for (int i = -1, o = 0; i < n + (to != 0) && o < cap; i++) {
+    const uint32_t who = i < 0 ? from : i < n ? hop[i] : to;
+    char w[12], q[10] = "";
+    const MtNodeRec* r = mtmNode(M, who);
+    if (who == M->myNum) snprintf(w, sizeof(w), "you");
+    else if (who == MT_HOP_UNKNOWN) snprintf(w, sizeof(w), "?");
+    else if (!numbers && r && r->hasUser && r->shortName[0]) snprintf(w, sizeof(w), "%s", r->shortName);
+    else snprintf(w, sizeof(w), "!%08lx", (unsigned long)who);
+    if (i >= 0 && i < ns && snr[i] != MT_SNR_UNKNOWN) {   // (quarters of a dB, one decimal; no float: that costs much stack)
+      const int a = abs((int)snr[i]);
+      snprintf(q, sizeof(q), " %s%d.%c", snr[i] < 0 ? "-" : "", a / 4, "0258"[a % 4]);
+    } else if (i >= 0) snprintf(q, sizeof(q), " ?");
+    o += snprintf(out + o, (size_t)(cap - o), "%s%s%s", i < 0 ? "" : " > ", w, q);
+  }
 }
 
 // The log tells two stretches of each packet apart (NightSignal 1.3): before it, since the last such line, and while it was on the
@@ -331,7 +366,7 @@ static void logEvents() {
                 if (e.err == MT_ROUTING_ERR_NO_CHANNEL) say(e.pki ? "refused: it holds an old key for us (remove, re-add)" : "refused: it takes private messages only");
                 break;
             case MTE_KEY_RETRY: logLine("key sent to !%08lx; id %08lx tried again as %08lx", peer, id, ref); break;
-            case MTE_FAILED: logLine("FAILED %s id %08lx to !%08lx after %u tries", portName(e.port), id, peer, e.tryNo); break;
+            case MTE_FAILED: logLine("FAILED %s id %08lx to !%08lx after %u tries; it was %s", portName(e.port), id, peer, e.tryNo, heardWords(e.peer)); break;
             case MTE_DM_IN:
                 logLine("rx %s from !%08lx id %08lx%s%s ch %u (%d dBm, %d dB)%s%s", portName(e.port), peer, id, e.copy ? " COPY" : "", e.pki ? " private" : "",
                         e.ch, e.rssi, e.snr, wayIn(e), sentAs(e));
@@ -352,8 +387,8 @@ static void logEvents() {
                         e.tryNo);                            // (1.45.3: they stopped here in 1.45.2)
                 break;
             case MTE_RELAYED_END:                            // (1.45.3)
-                logLine("NO ACK for %s id %08lx to !%08lx after %u tries, heard passed on: stays relayed (a late ack still counts)", portName(e.port), id,
-                        peer, e.tryNo);
+                logLine("NO ACK for %s id %08lx to !%08lx after %u tries, heard passed on: stays relayed (a late ack still counts); it was %s", portName(e.port), id,
+                        peer, e.tryNo, heardWords(e.peer));
                 break;
             case MTE_LATE_ACK:
                 if (e.err) logLine("late refusal of id %08lx by !%08lx: error %lu, %lu ms after its last try (it was %s)", id, peer, (unsigned long)e.err, ref,
@@ -368,6 +403,28 @@ static void logEvents() {
                 logLine("no key for !%08lx: text id %08lx goes UNLOCKED (channel key; Meshtastic 2.7+ refuses that)", peer, id);
                 say("no key came: sent unlocked");
                 break;
+            // (1.49) was the other side on the air? Every packet of a partner no other line tells of; the path test
+            case MTE_HEARD:
+                logLine("HEARD !%08lx: %s, id %08lx%s%s (%d dBm, %d dB)", peer, heardWhat(e), id, wayIn(e), e.copy ? ", through MQTT" : "", e.rssi, e.snr);
+                break;
+            case MTE_PATH_COPY: logLine("path test id %08lx heard passed on by relay ..%02lx, %lu on its way so far", id, peer & 0xff, ref); break;
+            case MTE_PATH: {
+                const MtPath& p = M->path;
+                char* const a = N->path;
+                a[0] = 0;
+                if (e.tryNo == MTPA_ANSWERED) {
+                    pathWay(a, sizeof(N->path), M->myNum, p.r.towards, p.r.nTowards, p.r.snrTowards, p.r.nSnrTowards, p.to, true);
+                    logLine("PATH TEST id %08lx: !%08lx answered after %lu ms; there: %s", id, peer, ref, a);
+                    pathWay(a, sizeof(N->path), p.to, p.r.back, p.r.nBack, p.r.snrBack, p.r.nSnrBack, M->myNum, true);
+                    logLine("  back: %s", a);
+                } else if (e.tryNo == MTPA_REFUSED) logLine("PATH TEST id %08lx: !%08lx answered after %lu ms without a route (error %lu)", id, peer, ref, (unsigned long)e.err);
+                else {
+                    if (p.copies) pathWay(a, sizeof(N->path), M->myNum, p.r.towards, p.r.nTowards, p.r.snrTowards, p.r.nSnrTowards, 0, true);
+                    logLine("PATH TEST id %08lx: no answer from !%08lx in %lu s; it was %s; %s%s", id, peer, ref / 1000, heardWords(e.peer),
+                            !p.sent ? "never sent" : p.copies ? "last heard passed on: " : "nobody heard passing it on", a);
+                }
+                break;
+            }
             case MTE_KEY_FOUND: logLine("key of !%08lx found in keys.txt (%s)", peer, ref ? "a private message from it" : "writing to it"); break;
         }
     }
@@ -608,7 +665,8 @@ static bool keyLine(const char* line, uint32_t* num, uint8_t* ch, uint8_t key[32
   *ch = (uint8_t)(sp[1] >= '0' && sp[1] <= '7' ? sp[1] - '0' : 0);
   return unhex32(sp + 3, key);
 }
-static bool keyStoreLookup(void*, uint32_t num, uint8_t key[32], uint8_t* ch) {
+// ctx: set when the core asks, for a message (then the log says so if there is none; found: MTE_KEY_FOUND says it).
+static bool keyStoreLookup(void* ctx, uint32_t num, uint8_t key[32], uint8_t* ch) {
   Step step("key looked up on the card");
   fs::File f = openRead(KEYS_PATH);
   char line[100];
@@ -619,6 +677,7 @@ static bool keyStoreLookup(void*, uint32_t num, uint8_t key[32], uint8_t* ch) {
     found = keyLine(line, &k, ch, key) && k == num;
   }
   if (f) f.close();
+  if (ctx && !found) logLine("key of !%08lx needed for a message, looked up: %s", (unsigned long)num, storage().sdOk() ? "not in keys.txt" : "no card");
   return found;
 }
 // First those of the nodes listed, then the rest while there is room: the file twice, over several steps (true: done).
@@ -633,7 +692,7 @@ static void peerKeyLine(const char* l) {
   for (int i = 0; i < M->nNodes; i++) if (M->nodes[i].num == num) M->nodes[i].keyKept = true;
 }
 static bool loadPeerKeys() {
-  if (N->pass == 0 && !N->fileOpen) { mtmSetKeyStore(M, keyStoreLookup, nullptr); N->keyLines = 0; }
+  if (N->pass == 0 && !N->fileOpen) { mtmSetKeyStore(M, keyStoreLookup, N); N->keyLines = 0; }
   if (!someLines(KEYS_PATH, peerKeyLine)) return false;
   if (N->pass++ == 0) return false;
   N->pass = 0;
@@ -695,6 +754,8 @@ static void savePeerKeys() {
     if (keyStoreLookup(nullptr, r->num, was, &ch)) {
       if (memcmp(was, r->key, 32) != 0) { saveAllKeys(); return; }    // another key than the card's: that line is replaced
       r->keyKept = true;
+      N->keyKnown++;
+      N->keyLast = r->num;
       continue;
     }
     char line[100];
@@ -706,6 +767,12 @@ static void savePeerKeys() {
     r->keyKept = f.write((const uint8_t*)line, (size_t)len) == (size_t)len;
     f.close();
     N->keyLines++;
+  }
+  if (N->keyKnown && (!N->keySumMs || millis() - N->keySumMs >= 600000)) {
+    logLine("keys heard that keys.txt has already: %lu since the last such line (looked up on the card, the last one of !%08lx)",
+            (unsigned long)N->keyKnown, (unsigned long)N->keyLast);
+    N->keyKnown = 0;
+    N->keySumMs = millis();
   }
 }
 

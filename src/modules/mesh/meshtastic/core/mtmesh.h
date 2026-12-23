@@ -414,6 +414,10 @@ enum MtEvKind : uint8_t {
     MTE_KEY_CAME,      // (1.45.2) the key came: the held text goes private (ref = ms waited)
     MTE_UNLOCKED,      // (1.45.2) no key came: the held text goes unlocked (channel key)
     MTE_KEY_FOUND,     // (1.45.2) a node's key found in the card's key store (ref = 1: for a message received)
+    MTE_HEARD,         // (1.49) a packet of a node this device has a private conversation with, and no other line tells of it
+                       //   (peer, id; ref its port, 0: not readable here; err 0 to everyone, 1 to this device, 2 to another; pki)
+    MTE_PATH_COPY,     // (1.49) the path test's question heard passed on (peer = the relay's last byte, ref = relays so far)
+    MTE_PATH,          // (1.49) the path test's state changed (tryNo = MtPathState; peer, id; ref = ms since it went)
     MTE_RELAYED_END,   // (1.45.3) tried MT_TRIES times, heard passed on, no ack: stays "relayed" (late acks still taken)
 };
 struct MtEvent {
@@ -425,6 +429,17 @@ struct MtEvent {
     uint8_t via, hops;                                // (1.46.1) the relay that brought it (0: heard straight from its sender), hops taken
 };
 static const int MT_EVENTS = 8;
+
+// (1.49) When num was last heard, by any packet: seconds ago (secs) and whether that came through MQTT. False: not since
+// the start, and no time from before it (unixNow 0: the clock is not known).
+struct MtMesh;
+bool mtmLastHeard(const MtMesh* m, uint32_t num, uint32_t nowMs, uint32_t unixNow, uint32_t* secs, bool* mqtt);
+// "heard 6 min ago", "not heard for 1 h 4 min" (from MT_HEARD_LATELY_S on), "not heard since the start"
+static const uint32_t MT_HEARD_LATELY_S = 900;
+void mtHeardWords(char* out, int cap, bool known, uint32_t secs, bool mqtt);
+void mtHeardShort(char* out, int cap, bool known, uint32_t secs);   // "6m", "1h", "3d", "" (not known)
+// (1.49) Asks for the path to a node. 0: asked; above 0: seconds to wait first; -1: no free place (texts go first); -2: nobody to ask
+int mtmPathAsk(MtMesh* m, uint32_t to, uint32_t nowMs);
 
 enum MtRx {
     MTR_NOT_OURS,      // not the public channel, or not readable: for someone else (Mesh) to look at
@@ -442,6 +457,24 @@ enum MtRx {
 
 // This device's figures (see mtmPhoneTelemetry). battery: 0-100, 101 = powered.
 struct MtDeviceStats { uint32_t battery, voltageMv, uptimeS, heapFree, heapTotal; };
+// (1.49) When the nodes of private conversations were last on the air, by any packet of theirs: also copies, packets for
+// others and ones that cannot be read here, which leave a node's record (heard, channel, hops) as it is. RAM only.
+struct MtAirSeen { uint32_t num, ms, id; bool mqtt; };
+static const int MT_AIR_SEEN = 8;
+
+// (1.49) The path test: one traceroute asked on the device itself, as a stock node asks it (an empty RouteDiscovery that
+// wants a response, on the node's channel), but without want_ack: never repeated, so it never holds a text back.
+static const uint32_t MT_PATH_GAP_MS = 30000;              // between two questions (stock and both apps: 30 s)
+static const uint32_t MT_PATH_WAIT_MS = 60000;             // then "no answer"; a later one is still taken
+enum MtPathState : uint8_t { MTPA_NONE, MTPA_ASKED, MTPA_ANSWERED, MTPA_REFUSED, MTPA_NO_ANSWER };
+struct MtPath {
+    uint32_t to, id, ms, doneMs;                      // ms: asked, then when it left; doneMs: answered or given up
+    uint32_t err;                                     // MTPA_REFUSED: the routing error it answered with (0: a plain acknowledgement)
+    MtRoute r;                                        // answered: there and back; before that: the longest way heard passed on
+    uint8_t state, copies, lastRelay;                 // copies heard passed on; the last byte of the relay furthest on
+    bool sent;
+};
+
 struct MtMesh {
     uint32_t myNum;
     MtUser me;
@@ -542,6 +575,9 @@ struct MtMesh {
     uint32_t airRxSlot, airTxSlot, airRxIdx, airTxIdx;   // when the current 10 s / 1 min slot began; which it is
     bool airStarted;
     uint32_t rxDupes, rxBad, traceAnswered;
+    MtAirSeen airSeen[MT_AIR_SEEN];                   // (1.49)
+    MtPath path;                                      // (1.49)
+    uint32_t rxPort;                                  // (1.49) the port of the packet being handled (0: not read)
     uint32_t storeGen;                                // (1.41) counts up when the node list or the conversation changes
     uint32_t tickMs;                     // (1.41.1) millis() at the last mtmTick: the node list's ages are counted from it
     // (1.43) waypoints, oldest first; wpGen counts up when they change (the app saves them)

@@ -2,7 +2,7 @@
 
 #include <stdlib.h>
 
-static const size_t WORK = 6656;          // room for every MT_WORK there is (checked by the tests: they abort if not)
+static const size_t WORK = 6928;          // room for every MT_WORK there is (checked by the tests: they abort if not)
 static uint8_t* work = nullptr;
 static size_t used = 8;                   // (0 stands for "no place yet"); the places stay the same when the block is taken again
 

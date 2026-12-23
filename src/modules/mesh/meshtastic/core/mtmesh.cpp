@@ -774,6 +774,102 @@ static MtEvent* evAdd(MtMesh* m, uint8_t kind, uint32_t nowMs, uint32_t peer, ui
     e->id = id;
     return e;
 }
+// ------------------------------------------------------------------ (1.49) last heard, and the path test
+static MtTx* txAdd(MtMesh* m, int room = 0);
+bool mtmLastHeard(const MtMesh* m, uint32_t num, uint32_t nowMs, uint32_t unixNow, uint32_t* secs, bool* mqtt) {
+    const MtNodeRec* r = mtmNode(m, num);
+    bool known = false;
+    uint32_t age = 0;
+    *secs = 0;
+    *mqtt = false;
+    if (r && r->heard) { known = true; age = nowMs - r->heardMs; *mqtt = r->viaMqtt; }
+    for (const auto& s : m->airSeen)
+        if (s.num == num && num && (!known || nowMs - s.ms <= age)) { known = true; age = nowMs - s.ms; *mqtt = s.mqtt; }
+    if (known) { *secs = age / 1000; return true; }
+    if (!r || !r->heardUnix || !unixNow || unixNow < r->heardUnix) return false;   // (from the card: before the start)
+    *secs = unixNow - r->heardUnix;
+    return true;
+}
+void mtHeardWords(char* out, int cap, bool known, uint32_t secs, bool mqtt) {
+    char t[24];
+    const unsigned long min = secs / 60, h = min / 60;
+    if (!known) { snprintf(out, (size_t)cap, "not heard since the start"); return; }
+    if (min < 1) snprintf(t, sizeof(t), "%lu s", (unsigned long)secs);
+    else if (h < 1) snprintf(t, sizeof(t), "%lu min", min);
+    else if (h >= 48) snprintf(t, sizeof(t), "%lu days", h / 24);
+    else if (min % 60) snprintf(t, sizeof(t), "%lu h %lu min", h, min % 60);
+    else snprintf(t, sizeof(t), "%lu h", h);
+    const char* by = mqtt ? " by MQTT" : "";
+    if (secs < MT_HEARD_LATELY_S) snprintf(out, (size_t)cap, "heard %s ago%s", t, by);
+    else snprintf(out, (size_t)cap, "not heard for %s%s", t, mqtt ? " (MQTT)" : "");
+}
+void mtHeardShort(char* out, int cap, bool known, uint32_t secs) {
+    out[0] = 0;
+    if (!known) return;
+    if (secs < 60) snprintf(out, (size_t)cap, "<1m");
+    else if (secs < 3600) snprintf(out, (size_t)cap, "%lum", (unsigned long)(secs / 60));
+    else if (secs < 48 * 3600u) snprintf(out, (size_t)cap, "%luh", (unsigned long)(secs / 3600));
+    else snprintf(out, (size_t)cap, "%lud", (unsigned long)(secs / 86400));
+}
+// The table's entry for a node, made if need be (the one longest silent makes room).
+static MtAirSeen* airSeenOf(MtMesh* m, uint32_t num, uint32_t nowMs) {
+    MtAirSeen* old = &m->airSeen[0];
+    for (auto& s : m->airSeen) {
+        if (s.num == num) return &s;
+        if (old->num && (!s.num || nowMs - s.ms > nowMs - old->ms)) old = &s;
+    }
+    memset(old, 0, sizeof(*old));
+    old->num = num;
+    return old;
+}
+
+int mtmPathAsk(MtMesh* m, uint32_t to, uint32_t nowMs) {
+    if (!to || to == MT_BROADCAST || to == m->myNum) return -2;
+    MtPath* p = &m->path;
+    if (p->state != MTPA_NONE && nowMs - p->ms < MT_PATH_GAP_MS) return (int)((MT_PATH_GAP_MS - (nowMs - p->ms) + 999) / 1000);
+    if (p->state == MTPA_ASKED && !p->sent) return (int)(MT_PATH_GAP_MS / 1000);   // (the last one has not left yet)
+    if (mtmTxFree(m) <= MT_TXQ_ACK_ROOM) return -1;          // only a place that is free: no text's later tries end for it
+    MtTx* t = txAdd(m, MT_TXQ_ACK_ROOM);
+    if (!t) return -1;
+    t->to = to;
+    t->id = newId(m);
+    t->hopLimit = m->hops;
+    t->nextMs = nowMs;
+    t->ch = dmChannel(m, to, 0);
+    t->d.portnum = MT_PORT_TRACEROUTE;
+    t->d.wantResponse = true;
+    memset(p, 0, sizeof(*p));
+    p->to = to;
+    p->id = t->id;
+    p->ms = nowMs;
+    p->state = MTPA_ASKED;
+    return 0;
+}
+static void pathState(MtMesh* m, uint8_t state, uint32_t nowMs) {
+    MtPath* p = &m->path;
+    p->state = state;
+    p->doneMs = nowMs;
+    MtEvent* e = evAdd(m, MTE_PATH, nowMs, p->to, p->id);
+    e->tryNo = state;
+    e->ref = nowMs - p->ms;
+    e->err = p->err;
+}
+// The question heard passed on: every relay adds its number, so the longest copy shows how far it was seen to go.
+static void pathCopy(MtMesh* m, const MtAir* a, const MtData* d, uint32_t nowMs) {
+    MtPath* p = &m->path;
+    MtRoute r;
+    if (!p->id || a->id != p->id || p->state == MTPA_ANSWERED || !mtRouteDecode(d->payload, d->len, &r)) return;
+    if (p->copies < 255) p->copies++;
+    if (p->copies == 1 || r.nTowards > p->r.nTowards) { p->r = r; p->lastRelay = a->relay; }
+    evAdd(m, MTE_PATH_COPY, nowMs, a->relay, a->id)->ref = (uint32_t)r.nTowards;
+}
+static void pathTick(MtMesh* m, uint32_t nowMs) {
+    MtPath* p = &m->path;
+    if (p->state != MTPA_ASKED || nowMs - p->ms < MT_PATH_WAIT_MS) return;
+    if (!p->sent) for (auto& t : m->tx) if (t.used && t.id == p->id) t.used = false;   // (it never found its turn)
+    pathState(m, MTPA_NO_ANSWER, nowMs);
+}
+
 bool mtmEventPop(MtMesh* m, MtEvent* out) {
     if (!m->evN) return false;
     *out = m->ev[m->evHead];
@@ -789,7 +885,7 @@ int mtmTxRoom(const MtMesh* m) {
     for (const auto& t : m->tx) n += !t.used || mtmTxLate(&t);
     return n;
 }
-static MtTx* txAdd(MtMesh* m, int room = 0) {
+static MtTx* txAdd(MtMesh* m, int room) {
     // (1.46) An acknowledgement that has already gone out, waiting to be tried again, gives its place up (the oldest
     // first): but only when that leaves `room` places free besides the new one's.
     const auto spare = [](const MtTx& t) { return t.used && t.d.portnum == MT_PORT_ROUTING && t.wantAck && t.tries > 0; };
@@ -1672,6 +1768,7 @@ bool mtmTxDue(const MtMesh* m, uint32_t nowMs) {
 
 void mtmTick(MtMesh* m, uint32_t nowMs) {
     m->tickMs = nowMs;
+    pathTick(m, nowMs);                                      // (1.49)
     // (1.43) the same for telemetry: a deadline passed is held at now (still due), never left to wrap
     if ((int32_t)(nowMs - m->teleDevDueMs) > 0) m->teleDevDueMs = nowMs;
     if ((int32_t)(nowMs - m->teleEnvDueMs) > 0) m->teleEnvDueMs = nowMs;
@@ -1756,6 +1853,7 @@ int mtmNextTx(MtMesh* m, uint32_t nowMs, uint32_t unixNow, uint8_t* frame, int c
         t->tries++;
         t->hurry = false;
         t->lastTryMs = nowMs;
+        if (t->id == m->path.id && t->d.portnum == MT_PORT_TRACEROUTE) { m->path.sent = true; m->path.ms = nowMs; }   // (1.49)
         if (n > 0 && t->to != MT_BROADCAST) {
             MtEvent* e = evAdd(m, MTE_TX, nowMs, t->to, t->id);
             e->via = way;                                    // (1.46.1) the relay named, 0: none
@@ -2206,7 +2304,7 @@ static int traceHop(MtMesh* m, const MtAir* a, const MtData* d, uint8_t ch, floa
 }
 
 static uint32_t dmKey(uint32_t from, uint32_t id) { const uint32_t k = from * 2654435761u ^ id; return k ? k : 1; }
-MtRx mtmOnFrame(MtMesh* m, const uint8_t* f, int n, int rssi, float snr, uint32_t nowMs, uint32_t unixNow) {
+static MtRx onFrame(MtMesh* m, const uint8_t* f, int n, int rssi, float snr, uint32_t nowMs, uint32_t unixNow) {
     MT_WORK(MtAir, a);                                        // (kept off the stack: about 260 bytes)
     MT_WORK(uint8_t[MT_FRAME_MAX], plain);
     MtData d;
@@ -2226,6 +2324,7 @@ MtRx mtmOnFrame(MtMesh* m, const uint8_t* f, int n, int rssi, float snr, uint32_
     for (int i = 0; i < MT_CHANNELS && ch == MT_CHANNELS; i++)
         if (m->chOn[i] && m->chHash[i] == a.chHash && mtOpen(&m->chKey[i], a.chHash, &a, &d) && d.portnum != 0 && d.portnum <= 511)
             ch = (uint8_t)i;
+    if (ch < MT_CHANNELS) m->rxPort = d.portnum;             // (1.49)
     bool pki = false;
     // (1.44) a private message between two other nodes: nothing here reads it; passed on (role CLIENT) as the rules allow
     if (ch == MT_CHANNELS && a.chHash == 0 && a.to != MT_BROADCAST && a.to != m->myNum && a.from != m->myNum) {
@@ -2256,6 +2355,7 @@ MtRx mtmOnFrame(MtMesh* m, const uint8_t* f, int n, int rssi, float snr, uint32_
         }
         if (!sigCheck(m, &a, &d, nowMs, &sigOk)) return MTR_REFUSED;   // (1.45)
         pki = true;
+        m->rxPort = d.portnum;                               // (1.49)
         if (d.mark && d.portnum == MT_PORT_TEXT) {           // (1.47.1) a private text from a node that knows texts sent again
             s->again = m->rxMark = true;
             if (d.again && d.again != a.id) {                // another try of one: from here on it is that text
@@ -2278,7 +2378,10 @@ MtRx mtmOnFrame(MtMesh* m, const uint8_t* f, int n, int rssi, float snr, uint32_
             }
             return MTR_NOT_OURS;
         }
-        if (a.from == m->myNum) return ownHeard(m, &a, unixNow, nowMs, rssi, snr);
+        if (a.from == m->myNum) {
+            if (d.portnum == MT_PORT_TRACEROUTE) pathCopy(m, &a, &d, nowMs);   // (1.49)
+            return ownHeard(m, &a, unixNow, nowMs, rssi, snr);
+        }
         if (!sigCheck(m, &a, &d, nowMs, &sigOk)) return MTR_REFUSED;   // (1.45) before it is passed on or remembered
         MT_WORK(uint8_t[MT_FRAME_MAX], traced);                 // (1.46) a traceroute passed on carries this device as a hop
         const int tl = m->relayOn && !m->mqttIn && d.portnum == MT_PORT_TRACEROUTE && a.to != m->myNum ? traceHop(m, &a, &d, ch, snr, traced, sizeof(traced)) : 0;
@@ -2539,9 +2642,23 @@ MtRx mtmOnFrame(MtMesh* m, const uint8_t* f, int n, int rssi, float snr, uint32_
                 mtRouteStep(&rt, false, used, snr, 0);
                 const int n2 = mtRouteEncode(&rt, d.payload, sizeof(d.payload));
                 if (n2 > 0) d.len = n2;
+                if (m->path.id == d.requestId && m->path.to == a.from && m->path.state != MTPA_ANSWERED) {   // (1.49)
+                    m->path.r = rt;
+                    pathState(m, MTPA_ANSWERED, nowMs);
+                }
             }
         }
         res = MTR_OTHER;
+    } else if (d.portnum == MT_PORT_ROUTING && a.to == m->myNum && d.requestId && d.requestId == m->path.id && a.from == m->path.to) {
+        // (1.49) the path test's question answered with an error or a bare acknowledgement: it is on the air, no route told
+        if (m->path.state != MTPA_ANSWERED && m->path.state != MTPA_REFUSED) {
+            PbR pr;
+            PbField fl;
+            pbReader(&pr, d.payload, d.len);
+            while (pbNext(&pr, &fl)) if (fl.field == 3 && fl.wireType == PB_VARINT) m->path.err = (uint32_t)fl.v;
+            pathState(m, MTPA_REFUSED, nowMs);
+        }
+        res = MTR_ACK;
     } else if (d.portnum == MT_PORT_ROUTING && a.to == m->myNum) {
         MtTx* t = d.requestId ? txById(m, d.requestId) : nullptr;
         if (t && t->to != MT_BROADCAST && t->to != a.from) t = nullptr;   // (1.46) only its addressee answers for it
@@ -2667,6 +2784,34 @@ MtRx mtmOnFrame(MtMesh* m, const uint8_t* f, int n, int rssi, float snr, uint32_
     // (1.36.1) heard, but no name yet: asked (1.45.1: only when heard directly, within the limits: see MT_ASK_GAP_MS)
     if (!r->hasUser && r->hops == 0) askQueue(m, a.from, 0, MT_ASK_DIRECT, nowMs);
     if (toApp) toPhone(m, &a, &d, rssi, snr, unixNow, pki ? 0 : ch, pki, sigOk);
+    return res;
+}
+
+// (1.49) Around the reading of a frame: when its sender was on the air, whatever became of the packet, and one event for the
+// log if it is a node this device has a private conversation with and nothing else told of the packet.
+MtRx mtmOnFrame(MtMesh* m, const uint8_t* f, int n, int rssi, float snr, uint32_t nowMs, uint32_t unixNow) {
+    m->rxPort = 0;
+    const uint32_t made = m->evN + m->evLost;
+    const MtRx res = onFrame(m, f, n, rssi, snr, nowMs, unixNow);
+    MT_WORK(MtAir, a);
+    if (res == MTR_REFUSED || !mtAirDecode(f, n, &a) || !a.from || a.from == MT_BROADCAST || a.from == m->myNum) return res;
+    if (!talksWith(m, a.from) || (a.viaMqtt && m->app.ignoreMqtt)) return res;
+    if (const MtNodeRec* r = nodeFind(m, a.from)) if (r->flags & MT_NF_IGNORED) return res;
+    MtAirSeen* s = airSeenOf(m, a.from, nowMs);
+    const bool copy = s->ms && s->id == a.id;                // another copy of the packet told of last: not told again
+    s->ms = nowMs ? nowMs : 1;
+    s->id = a.id;
+    s->mqtt = m->mqttIn || a.viaMqtt;
+    const MtEvent* last = m->evN ? &m->ev[(m->evHead + m->evN - 1) % MT_EVENTS] : nullptr;
+    if (copy || (m->evN + m->evLost != made && last && last->peer == a.from)) return res;
+    MtEvent* e = evAdd(m, MTE_HEARD, nowMs, a.from, a.id);
+    e->ref = m->rxPort;
+    e->err = a.to == MT_BROADCAST ? 0 : a.to == m->myNum ? 1 : 2;
+    e->pki = a.chHash == 0;
+    e->copy = s->mqtt;
+    e->rssi = (int16_t)rssi;
+    e->snr = (int8_t)lroundf(snr);
+    evWay(m, e, &a);
     return res;
 }
 

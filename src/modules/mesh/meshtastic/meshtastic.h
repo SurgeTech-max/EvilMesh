@@ -7,7 +7,7 @@
 // The name and version shown to the user (menu, screens, serial log, log.txt), as in NightSignal's src/version.h; here and
 // nowhere else. What goes on the air is Meshtastic's and does not follow from them.
 #define NS_NAME "NightSignal"
-#define NS_VERSION "1.3.5"
+#define NS_VERSION "1.3.6"
 
 namespace evil {
 

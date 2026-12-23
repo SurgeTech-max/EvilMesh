@@ -88,6 +88,20 @@ static int s_nUnread = 0;
 // it anew only from what such a node sends. Without this, texts would not get past a second relay after every pause.
 static uint32_t s_again[MT_NODES];
 static int s_nAgain = 0;
+// And when the nodes of private conversations were last heard (millis() runs on over a pause).
+static MtAirSeen s_heard[MT_AIR_SEEN];
+static int s_nHeard = 0;
+static void keepHeard(const MtMesh* m) {
+  s_nHeard = 0;
+  for (int i = m->nChat - 1; i >= 0 && s_nHeard < MT_AIR_SEEN; i--) {
+    const MtChat& c = m->chat[i];
+    const uint32_t who = c.from == m->myNum ? c.to : c.from, now = millis();
+    uint32_t secs;
+    bool have = c.to == MT_BROADCAST, mqtt;
+    for (int k = 0; k < s_nHeard; k++) have |= s_heard[k].num == who;
+    if (!have && mtmLastHeard(m, who, now, 0, &secs, &mqtt)) s_heard[s_nHeard++] = {who, now - secs * 1000, 0, mqtt};
+  }
+}
 
 // Only takes the memory; pump() does the rest.
 static bool startNode(const char* when, const char** why) {
@@ -106,6 +120,7 @@ static void stopNode(const char* why) {
   if (const MtMesh* m = meshnode::mesh()) {         // (on its way up: the marks are still kept from the last time)
     s_nUnread = 0;
     s_nAgain = 0;
+    keepHeard(m);
     for (int i = 0; i < m->nNodes; i++) if (m->nodes[i].again) s_again[s_nAgain++] = m->nodes[i].num;
     for (int i = 0; i < m->nChat; i++) if (m->chat[i].unread) s_unread[s_nUnread++] = {m->chat[i].from, m->chat[i].id};
   }
@@ -133,6 +148,7 @@ static void started() {
   s_nUnread = 0;
   for (int i = 0; i < m->nNodes; i++)
     for (int k = 0; k < s_nAgain; k++) if (m->nodes[i].num == s_again[k]) m->nodes[i].again = true;
+  for (int k = 0; k < s_nHeard; k++) m->airSeen[k] = s_heard[k];
   meshnode::printStatus(s_when);
   if (meshradio::up()) { s_off = false; return; }
   s_off = true;

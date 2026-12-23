@@ -29,6 +29,10 @@ const char* privateNote();                          // why private messages are 
 bool sharing();                                     // this node's position is sent (POS:1 in conf.txt)
 bool clockKnown();
 uint32_t unixNow();                                 // 0: not known
+const char* heardWords(uint32_t num, bool* lately = nullptr);   // "heard 6 min ago", "not heard for 1 h 4 min": by any packet
+// One way of a path test: "you > HT 6.0 > HC -5.0", each with how well it heard (dB). to 0: as far as it was heard. numbers: for
+// the log, node numbers only.
+void pathWay(char* out, int cap, uint32_t from, const uint32_t* hop, int n, const int8_t* snr, int ns, uint32_t to, bool numbers);
 
 // The files of older texts, for the pages before the ones in memory.
 static const char* const CHAT_OLD_PATH = "/nightsignal/mtchat.txt";

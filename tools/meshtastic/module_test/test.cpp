@@ -2,6 +2,7 @@
 // a folder, and in place of the radio a pipe to a second node (the core alone). Not covered: meshradio.cpp, the real card,
 // the real memory. Run by run.sh.
 #include "host.h"
+#include "core/scratch.h"
 
 namespace evil {
 // ---- the air: what each side sent, and when it arrives at the other
@@ -15,6 +16,7 @@ static uint32_t endsAt = 0, seq = 0;
 static bool twoRelays = false;
 struct Way { std::set<uint32_t> passed; int lose = 0; bool cut = false; } wayOut, wayIn;
 static std::vector<std::pair<uint32_t, uint32_t>> tries;   // id, ms since the card was last written
+static std::vector<uint8_t> lastOut;               // our last frame, as it went out
 static uint32_t le32(const uint8_t* b) { return b[0] | b[1] << 8 | b[2] << 16 | (uint32_t)b[3] << 24; }
 static bool arrives(Way& w, const uint8_t* f) {
   if (!twoRelays || le32(f) == MT_BROADCAST) return true;
@@ -31,7 +33,7 @@ void end() { isUp = rising = false; }
 bool up() { return isUp; }
 const char* why() { return isUp ? "" : "LoRa cap not found"; }
 bool busy() { return isUp && (int32_t)(endsAt - millis()) > 0; }
-bool send(const uint8_t* f, int n) { CHECK(!busy()); endsAt = millis() + mtFrameAirMs(n, pl.sf, pl.bwKhz, pl.cr); if (le32(f) != MT_BROADCAST) tries.push_back({le32(f + 8), simMs - wroteMs}); if (arrives(wayOut, f)) toPeer.push_back({{f, f + n}, endsAt}); seq++; return true; }
+bool send(const uint8_t* f, int n) { CHECK(!busy()); lastOut.assign(f, f + n); endsAt = millis() + mtFrameAirMs(n, pl.sf, pl.bwKhz, pl.cr); if (le32(f) != MT_BROADCAST) tries.push_back({le32(f + 8), simMs - wroteMs}); if (arrives(wayOut, f)) toPeer.push_back({{f, f + n}, endsAt}); seq++; return true; }
 int receive(uint8_t* b, int cap, int* rssi, float* snr) {
   if (!isUp || busy() || toUs.empty() || (int32_t)(toUs.front().at - millis()) > 0) return 0;
   const Frame f = toUs.front(); toUs.pop_front();
@@ -105,7 +107,7 @@ int main(int, char** argv) {
   CHECK(keyFile.size() == 16 && nvsKey.size() == 32);
   const std::string key1 = slurp(kp), nvs1 = nvsKey;
   CHECK(key1.size() == 70 && key1.compare(0, 5, "PRIV:") == 0);
-  step(Nav::NONE, 'i'); CHECK(scr.has("NIGHTSIGNAL 1.3.5") && scr.has("on, 0 keys") && scr.has("US LongFast 906.875"));
+  step(Nav::NONE, 'i'); CHECK(scr.has("NIGHTSIGNAL 1.3.6") && scr.has("on, 0 keys") && scr.has("US LongFast 906.875"));
   step(Nav::BACK);
   closeIt();
   nvsKey.clear();                                   // 2. a full flash wiped the Cardputer's own copy
@@ -224,7 +226,10 @@ int main(int, char** argv) {
   CHECK(meshservice::toolStarts("Big", 0, 60) && !meshservice::running() && HardwareSerial::open == 0);
   mtmSendText(&P, "while away", us, simMs, 0, 0); background(20000); CHECK(!meshservice::running() && stateOf("while away") != MTC_DELIVERED);
   meshservice::toolEnds(); background(12000); CHECK(!meshservice::running(), "started with too little memory");
-  ESP.freeNow = 100000; background(6000); CHECK(meshservice::running()); background(240000); CHECK(stateOf("while away") == MTC_DELIVERED && onCard("while away"));
+  ESP.freeNow = 100000; for (int i = 0; i < 600 && !meshservice::running(); i++) background(10);
+  CHECK(meshservice::running());
+  { uint32_t s = 0; bool q; CHECK(mtmLastHeard(meshnode::mesh(), PEER, simMs, 0, &s, &q) && s >= 20 && s < 600, "last heard lost in a pause (%u s)", s); }
+  background(240000); CHECK(stateOf("while away") == MTC_DELIVERED && onCard("while away"));
   CHECK(meshservice::unread() == un + 1, "unread marks lost: %d", meshservice::unread());
   ESP.freeNow = 45000; CHECK(meshservice::toolStarts("WiFi tool", CAP_WIFI, 16)); meshservice::toolEnds(); ESP.freeNow = 100000; background(6000);
   ESP.freeNow = 45000; wifiMode = 1; CHECK(!meshservice::toolStarts("WiFi tool", CAP_WIFI, 16)); meshservice::toolEnds(); wifiMode = 0;
@@ -259,6 +264,50 @@ int main(int, char** argv) {
     }
     CHECK(close == 0 && writes > 100, "%d of %d tries right after a write to the card (%d writes)", close, late, writes);
     twoRelays = false; wayIn = wayOut = Way(); background(60000); }
+  // 14c. is the other one on the air (NightGlass 1.49)? Last heard, and the path test
+  { MtMesh* m = meshnode::mesh(); const char* why = "";
+    const auto logHas = [&](const char* t) { return (slurp("/meshtastic/log_old.txt") + slurp("/meshtastic/log.txt")).find(t) != std::string::npos; };
+    meshservice::toolStarts("NightSignal", 0, 8); CHECK(openIt());
+    mtmSendText(&P, "are you there", us, simMs, 0, 0); run(20000); step(Nav::NONE, '\t'); step();
+    CHECK(scr.has("PRIVATE: Peer node") && scr.has("heard ") && scr.has(" s ago") && scr.has("h=path test"));
+    step(Nav::BACK); step(); CHECK(scr.has("heard <1m ago")); step(Nav::SELECT);
+    step(Nav::NONE, 'h'); step(); CHECK(scr.has("PATH TO Peer node") && scr.has("asking"));
+    run(20000); CHECK(scr.has("It is on the air") && scr.has("There: you > PEER 8.0") && scr.has("Back: PEER > you 8.0"));
+    CHECK(P.traceAnswered == 1 && !(lastOut.empty()));
+    step(Nav::SELECT); step(); CHECK(scr.has("again in") && P.traceAnswered == 1);
+    step(Nav::BACK); step(); CHECK(scr.has("PRIVATE: Peer node")); step(Nav::NONE, 'h'); step(); CHECK(scr.has("answered") && m->path.state == MTPA_ANSWERED);   // the result is still there
+    run(31000); CHECK(logHas("PATH TEST id ") && logHas("there: you > !9abc0001 8.0"));
+    // nobody answers: first nobody is heard passing it on, then one relay is
+    twoRelays = true; wayIn.cut = wayOut.cut = true; tries.clear();
+    step(Nav::SELECT); run(3000); CHECK(scr.has("No relay heard passing it on yet") && tries.size() == 1, "%d sent", (int)tries.size());
+    run(60000); CHECK(scr.has("no answer") && scr.has("No relay was heard") && tries.size() == 1, "asked %d times", (int)tries.size());
+    CHECK(logHas("nobody heard passing it on"));
+    step(Nav::SELECT); run(3000); CHECK(tries.size() == 2);
+    { static MtAir a; static MtData d; MtKey k; mtDefaultKey(&k); MtRoute rt; uint8_t f[MT_FRAME_MAX];
+      CHECK(mtAirDecode(lastOut.data(), (int)lastOut.size(), &a) && mtOpen(&k, a.chHash, &a, &d) && d.portnum == MT_PORT_TRACEROUTE && d.wantResponse && !a.wantAck && d.len == 0);
+      a.hopLimit--; a.relay = 0x78; memset(&rt, 0, sizeof(rt)); mtRouteStep(&rt, true, 0, -5.25f, 0x4a11d278);
+      d.len = mtRouteEncode(&rt, d.payload, sizeof(d.payload)); CHECK(mtSeal(&k, &a, &d)); const int n = mtAirEncode(&a, f, sizeof(f)); toUs.push_back({{f, f + n}, simMs + 500}); }
+    run(3000); CHECK(scr.has("Got so far: you > !4a11d278 -5.2")); run(60000); CHECK(scr.has("Last seen at: you > !4a11d278 -5.2"));
+    CHECK(logHas("last heard passed on: you > !4a11d278 -5.2"));
+    // the radio off: not asked, and it says so; and never a channel
+    isUp = capThere = false; run(500); step(Nav::SELECT); step(); CHECK(scr.has("the radio is not on") && m->path.state == MTPA_NO_ANSWER); capThere = true; run(31000); CHECK(isUp);
+    step(Nav::BACK); CHECK(meshnode::sendText("no one there", PEER, 0, 0, false, &why)); run(100);
+    for (int i = 0; i < 2000 && mtmTextWaits(m, false); i++) run(1000);
+    run(1000); CHECK(scr.has("[no answer; heard "), "state %d", m->chat[m->nChat - 1].state); CHECK(logHas(" tries; it was heard "));
+    CHECK(meshnode::sendText("halfway", PEER, 0, 0, false, &why)); run(3000);
+    { std::vector<uint8_t> f = lastOut; f[12]--; f[15] = 0x78; toUs.push_back({f, simMs + 500}); }
+    for (int i = 0; i < 2000 && mtmTextWaits(m, false); i++) run(1000);
+    run(1000); CHECK(scr.has("[no answer]: no one there") && scr.has("[relayed, no answer yet; not"), "the newest without an answer, state %d", m->chat[m->nChat - 1].state);
+    CHECK(logHas("stays relayed (a late ack still counts); it was "));
+    twoRelays = false; wayIn = wayOut = Way();
+    // on the page of older texts it stands without those words (what is drawn there is a copy)
+    for (int i = 0; i < 20; i++) { char t[24]; snprintf(t, sizeof(t), "filler %02d", i); mtmSendText(&P, t, us, simMs, 0, 0); run(9000); }
+    bool old = false; for (int i = 0; i < 60 && !old; i++) { step(Nav::UP); step(); old = scr.has("OLDER MESSAGES") && scr.has("halfway"); }
+    CHECK(old && scr.has("[relayed, no answer yet]:") && !scr.has("; heard") && !scr.has("; not heard")); CHECK(logHas("HEARD !9abc0001: "));
+    for (int i = 0; i < 60 && !scr.has("PRIVATE:"); i++) { step(Nav::DOWN); step(); }
+    step(Nav::BACK); step(Nav::UP); while (!scr.has("CHANNEL 0")) { step(Nav::BACK); step(Nav::UP); step(Nav::SELECT); step(); }
+    const uint32_t asked = m->path.id; step(Nav::NONE, 'h'); step(); CHECK(scr.has("CHANNEL 0") && m->path.id == asked && !scr.has("path test"));
+    closeIt(); meshservice::toolEnds(); background(60000); }
   const std::string logBefore = serialLog;
   // 15. a list on the card that does not open is not replaced by a shorter one
   { const std::string l = slurp("/meshtastic/nodes.txt"); CHECK(count(l, "\n") > MT_NODES + 20); wontOpen = "/meshtastic/nodes.txt"; serialLog.clear();
@@ -274,6 +323,7 @@ int main(int, char** argv) {
   char hex[65]; for (int i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", (uint8_t)nvs1[(size_t)i]);
   serialLog += logBefore; CHECK(serialLog.find(hex) == std::string::npos && serialLog.find("secret") == std::string::npos);
   wipe();
+  printf("work space used: %u\n", (unsigned)mtWorkUsed());
   printf("module test: %d checks, %d failed\n", checks, bad);
   return bad != 0;
 }

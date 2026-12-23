@@ -1,9 +1,9 @@
 # NightSignal, as an Evil module
 
-NightSignal 1.3.5 for the Cap LoRa-1262 on the Cardputer-Adv: menu **Mesh / Comms → NightSignal**. It speaks Meshtastic on the air,
+NightSignal 1.3.6 for the Cap LoRa-1262 on the Cardputer-Adv: menu **Mesh / Comms → NightSignal**. It speaks Meshtastic on the air,
 unchanged, with stock Meshtastic nodes and with NightSignal and NightGlass.
 
-**1.3 froze a real Cardputer at power-on. 1.3.1 is the fix, 1.3.2 corrects its stack check, 1.3.3 brings a newer message core. 1.3.3 started well on a real device and later froze among Evil's tools; 1.3.4 closes what was open there (see "Tools and the service"), 1.3.5 brings the core of NightSignal 1.3. Neither has been tried on a device yet:** it builds, and the
+**1.3 froze a real Cardputer at power-on. 1.3.1 is the fix, 1.3.2 corrects its stack check, 1.3.3 brings a newer message core. 1.3.3 started well on a real device and later froze among Evil's tools; 1.3.4 closes what was open there (see "Tools and the service"), 1.3.5 brings the core of NightSignal 1.3, and 1.3.6 that of 1.4 with last heard and the path test. None of these three has been tried on a device yet:** it builds, and the
 computer-side tests pass on macOS and Linux, now with the radio code and RadioLib on a simulated chip.
 
 ## What it does
@@ -19,11 +19,27 @@ computer-side tests pass on macOS and Linux, now with the radio code and RadioLi
 | `i` | status page: free memory, radio, keys |
 | `r` / `+` | reply to / thumbs up for the newest message |
 | `p` | next conversation |
+| `h` | in a private conversation: path test (below) |
 | `;` `.` | up, down; `;` at the top opens older messages from the card |
 | Tab | the message just announced |
 | ESC | back; on the first page, leave |
 
 Marks before your own texts: `>` sending, `-` sent, `~` relayed, `+` delivered, `!` failed.
+
+## Is the other one on the air? (1.3.6)
+
+From NightGlass 1.49, through NightSignal 1.4, for a private text that gets no confirmation.
+
+- **Last heard.** Under the title of a private conversation: "heard 6 min ago", from 15 minutes on "not heard for 1 h 4 min". The same stands beside your newest
+  text without an answer, and on the list where the name leaves room. Any packet from that node counts, also a relay's copy and one that cannot be read
+  here. A quiet node may still be on: it says little by itself. While NightSignal is paused it hears nobody, and that time counts too.
+- **Path test: `h`.** Asks the mesh for the way to the other one: Meshtastic's own traceroute, which stock nodes answer too. It shows:
+  - *It is on the air*, with the relays there and back and how well each heard it, in dB ("There: you > HT 6.0 > HC -5.0"; `?` is a relay that did not name itself);
+  - or, after 60 seconds, *Last seen at* the last relay heard passing it on;
+  - or *No relay was heard*: it may not have left your surroundings.
+- One question can get lost: ask again before you take the other one for switched off. Enter asks again, at the earliest after 30 seconds. ESC leaves, and the
+  question goes on.
+- **It is not private:** others on that channel can see who asks for whom. It is only sent when you press `h` or Enter, once, and never holds up a text.
 
 ## Past a second relay (1.3.3)
 
@@ -90,7 +106,7 @@ watchdog, so the device just stands still. Which of these the real device met is
 
 **Where it stopped** is in `/meshtastic/log.txt`, each line written before the thing it names (also on serial, `[NightSignal]`):
 
-    start: power-on, version 1.3.5, … KB free
+    start: power-on, version 1.3.6, … KB free
     start: GPS port opened
     start: radio init
     start: radio up
@@ -137,6 +153,10 @@ Each packet to one node has a second line in `/meshtastic/log.txt`, since 1.3.5 
 the service's own work, if it took 20 ms or more: a file to the card, a key looked up, the beep. A long gap without such a step came from
 another tool or the screen. The line is now also written when the next packet follows at once; before, it could be missing.
 
+Since 1.3.6 also: `HEARD !…` for each packet from someone you write with privately that no other line tells of; `PATH TEST …`; when the other one was last heard, in
+the lines `FAILED` and `NO ACK`; whose key was looked up for a message and not found; and every ten minutes at most, how many keys heard were on the card already.
+Node numbers and packet ids only, no texts or places.
+
 ## Removed from Evil
 
 | Tool | Why |
@@ -176,8 +196,8 @@ When the service stops, the radio chip is left in standby. The standalone NightS
 
 | | Evil alone | NightSignal 1.2 | Now | |
 |---|---|---|---|---|
-| App image | 3,979,888 | 4,078,272 | 3,560,256 | 634,048 left in the 4 MB slot |
-| Static RAM | 137,596 | 138,580 | 124,964 | 13,616 bytes less than in 1.2, which go to the heap |
+| App image | 3,979,888 | 4,078,272 | 3,567,008 | 627,296 left in the 4 MB slot |
+| Static RAM | 137,596 | 138,580 | 125,092 | 13,488 bytes less than in 1.2, which go to the heap |
 
 **Free memory at the menu: counted, not measured.** 90 and 59 KB are the figures in Evil's own source comments; the rest is added up
 from the builds and the structures.
@@ -188,7 +208,7 @@ from the builds and the structures.
 | Tools removed | about 103 KB | about 72 KB |
 | **With the service running** | **about 63 KB** | **about 32 KB** |
 
-The service takes about 40 KB, 28 KB of it in one block: the node 28.3, its files, log and GPS 3.9, work space 6.5, the radio 0.9. It
+The service takes about 40 KB, 28 KB of it in one block: the node 28.6, its files, log and GPS 4.2, work space 6.8, the radio 0.9. It
 takes them at power-on, before WiFi splits the memory.
 
 **Stack (corrected in 1.3.2).** The node runs on the stack of whatever tool gives it its turn: 8 KB in all. Read from the firmware file,
@@ -231,7 +251,7 @@ null source. Nothing changes on the radio. The tests patch a copy.
 | `relay_stress` | relaying rules in simulated meshes |
 | `dm_model` | delivery of direct messages |
 | `phone_check` | packets read with Meshtastic's own classes, over the phone protocol without Bluetooth |
-| `module_test` | this module's keys, screens and files, with a second node in place of the radio; and the service with no screen open: receiving, acknowledging, storing, start at power-on, giving way to tools. `boot_test`: the start with the real radio code and RadioLib, on a chip whose BUSY line sticks (at once, half-way, after a send, later), that is silent or slow; a slow card; long files; a wait that never ends; tools opened at any moment; the log's lines and its full buffer. It asserts how long the main loop stands still |
+| `module_test` | this module's keys, screens and files, with a second node in place of the radio; and the service with no screen open: receiving, acknowledging, storing, start at power-on, giving way to tools. `boot_test`: the start with the real radio code and RadioLib, on a chip whose BUSY line sticks (at once, half-way, after a send, later), that is silent or slow; a slow card; long files; a wait that never ends; tools opened at any moment; the log's lines and its full buffer; last heard and the path test, with and without an answer. It asserts how long the main loop stands still |
 
 Not brought over: the parts of `crosscheck` for apps left out here, the Bluetooth part of `phone_check`, the `dm_model`
 comparison with versions 1.45.1 and 1.45.2 (needs NightSignal's history), and NightSignal's unit tests, simulator and fuzzer,
@@ -243,13 +263,13 @@ The files are in `out_nightsignal/` (not in git). Hold G0 while plugging in if t
 
 **Everything, erasing the Cardputer's settings and its copy of the key:**
 
-    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/NightSignal-1.3.5-full-flash.bin
+    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/NightSignal-1.3.6-full-flash.bin
 
 **Keeping them** (the settings area at 0x9000 is not touched):
 
-    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/bootloader.bin 0x8000 out_nightsignal/partitions.bin 0xe000 out_nightsignal/boot_app0.bin 0x10000 out_nightsignal/NightSignal-1.3.5-app.bin
+    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/bootloader.bin 0x8000 out_nightsignal/partitions.bin 0xe000 out_nightsignal/boot_app0.bin 0x10000 out_nightsignal/NightSignal-1.3.6-app.bin
 
-**M5Launcher:** copy `NightSignal-1.3.5-app.bin` to the card and install it from there. By its source (main, 22 December 2026)
+**M5Launcher:** copy `NightSignal-1.3.6-app.bin` to the card and install it from there. By its source (main, 22 December 2026)
 the launcher makes a slot of the size needed, and about 6.5 MB is free on 8 MB if no other app is installed. Not tried, and
 older launcher versions may refuse it. Evil's `generic-cardputer` build is no help here: it has the same 4 MB slot and no
 keyboard, so this module would not be listed.
@@ -273,5 +293,8 @@ keyboard, so this module would not be listed.
    paused") and small ones, some while a message is going out. Expect: the keys always answer, and `M:` is back within some seconds at the
    menu. **If it stands still, wait 15 seconds before switching off:** a restart by itself means the guard caught it. Either way
    keep the card's `/meshtastic/log.txt`: its last lines name the tool and the step.
-7. Start the captive portal and see whether `M:` turns to `M:-`; stop it, and it should come back.
+7. **Last heard and the path test (1.3.6).** With a second node on, open the private conversation with it: "heard … ago" under the title. Press `h`:
+   "It is on the air", with the way there and back. Switch the other one off, wait 30 seconds, Enter: after a minute "no answer". Then write a text
+   while a test is still asking: it must go out as usual.
+8. Start the captive portal and see whether `M:` turns to `M:-`; stop it, and it should come back.
 

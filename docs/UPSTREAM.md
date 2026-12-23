@@ -14,7 +14,8 @@ Fixes flow **NightGlass → NightSignal → here**. Fix the core in NightSignal,
 |---|---|---|---|
 | first | `569a8ac`, 1.2 | NightGlass 1.46.1's delivery and 1.47's list of conversations | the first version here |
 | 22 December 2026 | `62d2212`, 1.2.1 | NightGlass 1.47.1 (`a9b9e8a`): private texts and their confirmations get past a second relay | 1.3.3 |
-| 23 December 2026 | **`599dede`, 1.3** | NightGlass 1.47.2 and 1.48: in the core one new field (a waypoint sent to this node alone) and the version told to the phone app; in the adapter the log of private texts | 1.3.5 |
+| 23 December 2026 | `599dede`, 1.3 | NightGlass 1.47.2 and 1.48: in the core one new field (a waypoint sent to this node alone) and the version told to the phone app; in the adapter the log of private texts | 1.3.5 |
+| 23 December 2026 | **`8bbe37a`, 1.4** | NightGlass 1.49: when a node was last heard, by any packet; the path test (a traceroute asked here); log events for both. In the adapter and the screens: the same as in NightSignal's `src/mtapp.cpp` | 1.3.6 |
 
 **What 1.2.1 needed here.** `core.patch` fitted as it was; no new `MT_WORK`; the node's block grew by 272 bytes, to 29,000 (`NODE_BLOCK` in
 `meshservice.cpp` must stay above it). In the adapter: `cardHold` in `meshnode.cpp` (nothing goes to the card by itself in the second before
@@ -27,6 +28,13 @@ they were written into `meshnode.cpp`: what kept the loop before a packet and wh
 private texts"). **Not used here:** `wpToMe` (it only picks a mute for the waypoint's sound; waypoints make none here) and the
 phone app's version (no Bluetooth). **Not taken:** the Sound page, the mutes and `lib/cpcore/sound` (Evil has its own beeps; a
 `SOUND:` line is in `/wxconf.txt`, which this module never opens), and the battery part of 1.47.2 (Evil reads its own battery).
+
+**What 1.4 needed here.** One hunk of `core.patch` did not fit: `mtmOnFrame` is now a wrapper around `onFrame`. The hunk went to `onFrame`, and the
+wrapper's own `static MtAir` became a new `MT_WORK` (`WORK` in `core/scratch.cpp`: 6,928). The node's block grew by 272 bytes to 29,272. A turn needs 5,616
+bytes of stack at worst (5,536 before; `STACK_SPARE` stays 5,888), so the log's new lines are put together in `Node`, not on the stack, and without
+`%f`. What the core keeps in memory only (`airSeen`) is remembered over a pause in `meshservice.cpp`. How texts are sent and confirmed is
+unchanged. **Not taken:** the name COMMS, the Guide's page (no help pages here; Tab opens the newest message), Bluetooth's reasons in the log, and
+the tests `tools/mt_night` and `test_v149.cpp`; both were run once against the core here and passed.
 
 ## Steps
 
@@ -68,7 +76,7 @@ For each file `news` lists on the left, compare its change with the place on the
 | NightSignal | Here | Look for |
 |---|---|---|
 | `mtmesh.h` | `meshnode.cpp`, `startStep()` and `poll()` | new fields or calls NightSignal sets at the start or in its loop |
-| `mtmesh.h`, "RAM only" | `meshservice.cpp`, `stopNode` and `started` | what the core keeps in memory only is lost at every pause here, not just at power-off |
+| `mtmesh.h`, "RAM only" | `meshservice.cpp`, `stopNode`, `keepHeard` and `started` | what the core keeps in memory only is lost at every pause here, not just at power-off |
 | `src/mtapp.cpp`, `cardHold` | `meshnode.cpp`, `cardHold` | when the card may be written |
 | `src/mtapp.cpp`, files | `meshnode.cpp`: `confLine`, `ownKey`, `savePeerKeys`, `saveNodes`, `chatLine` | new lines or files on the card. The formats must stay the same: the card is shared |
 | `src/mtapp.cpp`, screens | `meshtastic.cpp` | new message states or reasons (`MTC_`, `MTW_`) |
