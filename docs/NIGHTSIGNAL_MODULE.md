@@ -1,9 +1,9 @@
 # NightSignal, as an Evil module
 
-NightSignal 1.4 for the Cap LoRa-1262 on the Cardputer-Adv: menu **Mesh / Comms → NightSignal**. It speaks Meshtastic on the air,
+NightSignal 1.4.1 for the Cap LoRa-1262 on the Cardputer-Adv: menu **Mesh / Comms → NightSignal**. It speaks Meshtastic on the air,
 unchanged, with stock Meshtastic nodes and with NightSignal and NightGlass.
 
-**1.3 froze a real Cardputer at power-on. 1.3.1 is the fix, 1.3.2 corrects its stack check, 1.3.3 brings a newer message core. 1.3.3 started well on a real device and later froze among Evil's tools; 1.3.4 closes what was open there (see "Tools and the service"), 1.3.5 brings the core of NightSignal 1.3, and 1.3.6 that of 1.4 with last heard and the path test (that is the standalone 1.4; this module's own 1.4 adds the volume and the mutes). None of the last four (1.3.4, 1.3.5, 1.3.6 and 1.4) has been tried on a device yet:** it builds, and the
+**1.3 froze a real Cardputer at power-on. 1.3.1 is the fix, 1.3.2 corrects its stack check, 1.3.3 brings a newer message core. 1.3.3 started well on a real device and later froze among Evil's tools; 1.3.4 closes what was open there (see "Tools and the service"), 1.3.5 brings the core of NightSignal 1.3, and 1.3.6 that of 1.4 with last heard and the path test (that is the standalone 1.4; this module's own 1.4 adds the volume and the mutes); 1.3.6 or 1.4 ran on a real device until its radio got stuck, and 1.4.1 brings such a radio back by itself (see "A radio that gets stuck"). 1.4.1 has not been tried on a device yet:** it builds, and the
 computer-side tests pass on macOS and Linux, now with the radio code and RadioLib on a simulated chip.
 
 ## What it does
@@ -120,7 +120,7 @@ watchdog, so the device just stands still. Which of these the real device met is
   node list, messages, node keys, GPS port, radio, listening. BUSY is looked at once a loop, for 1 second at most. Opening
   NightSignal by hand goes the same way: the screen shows "starting: …" and Back leaves.
 - **Limits in the radio library.** Every wait in it ends: BUSY high for 100 ms, or 200 ms in one use of the chip (400 for its first
-  set-up). A radio that stops answering later is let go and tried again every 30 seconds, in the same steps.
+  set-up). A radio that stops answering later is let go and tried again every 30 seconds, in the same steps. One that answers but does not send: next section.
 - **Budgets.** One step over 0.7 s, the start over 12 s, or later one turn over 4 s: the service is off until a restart.
 - **The guard.** Only a restart ends a wait outside our code (the card's driver, a bus lock). A timer runs while the service does
   anything on the main loop (since 1.3.4 really anything); after 10 s it restarts the device, which then comes up **with the service off** and logs what it was doing. The restart after
@@ -128,14 +128,38 @@ watchdog, so the device just stands still. Which of these the real device met is
 
 **Where it stopped** is in `/meshtastic/log.txt`, each line written before the thing it names (also on serial, `[NightSignal]`):
 
-    start: power-on, version 1.4, … KB free
+    start: power-on, version 1.4.1, … KB free
     start: GPS port opened
     start: radio init
     start: radio up
     start: listening as node …
 
-or `start: radio off: …`, `not started: …` with the reason. `/evil/crash.log` says nothing about this firmware: only the old Evil 1.5.9
-writes it.
+or `start: radio off: …`, `not started: …` with the reason. `/evil/crash.log` says nothing certain about this firmware: only the old Evil (1.5.8, 1.5.9)
+writes it. Since 1.4.1 a start after a brownout or a crash says so in `/meshtastic/log.txt`: `the last restart was a BROWNOUT …`, `… a CRASH …` with NightSignal's last step.
+
+## A radio that gets stuck (1.4.1)
+
+**What happened.** On a real device every send failed for three minutes, "listening again 14442 ms after it ended, SEND FAILED", nothing was
+heard, and only switching off and on helped. The loop was fine. The 14.4 seconds were ours: a send whose end the chip did not tell was given
+up at a fixed 15 s after its start (15,000 less 559 on the air). After that the chip was only told to listen again, never reset. **Why the chip got stuck is
+not known.** A chip that reset itself, by a dip of its supply for example, and so lost its settings would behave like this.
+
+**Now:**
+
+- **Given up soon:** a quarter of the packet's time on the air plus 0.3 s after its end is due. For the 559 ms packet that is 1.0 s after its start; for the
+  longest LongFast packet (2.2 s) 3.0 s. Slower presets get more in proportion.
+- **Brought up anew:** at the first send without an end, the radio's whole start is done again, as at power-on: reset pin, antenna switch, settings, listening. Also
+  after three sends in a row that the chip answers with an error, and if it refuses twice to listen. In the test it listens again 50 ms later.
+- **No new wait:** the same short steps as at power-on, one a loop, with the same limits and under the same guard. `M:-` may show for a moment.
+- **If that does not help** it is done again at each failed send; a chip that does not come up is tried every 30 s. The service stays on, and texts are tried again as always.
+
+In `/meshtastic/log.txt`:
+
+      on the air 559 ms; SEND FAILED (its end was never told), given up 440 ms after it; …
+    radio re-init after 1 failed send: no end of a send; its flags 0000, sync 14 (it had reset itself) (battery 80%)
+    radio up again and listening, after 48 ms (battery 80%)
+
+`sync 24` instead: the chip still had its settings. **Not covered:** a chip that gets stuck while only listening is noticed at this device's next own send.
 
 ## Tools and the service (1.3.4)
 
@@ -218,8 +242,8 @@ When the service stops, the radio chip is left in standby. The standalone NightS
 
 | | Evil alone | NightSignal 1.2 | Now | |
 |---|---|---|---|---|
-| App image | 3,979,888 | 4,078,272 | 3,568,752 | 625,552 left in the 4 MB slot |
-| Static RAM | 137,596 | 138,580 | 125,100 | 13,480 bytes less than in 1.2, which go to the heap |
+| App image | 3,979,888 | 4,078,272 | 3,570,000 | 624,304 left in the 4 MB slot |
+| Static RAM | 137,596 | 138,580 | 125,396 | 13,184 bytes less than in 1.2, which go to the heap |
 
 **Free memory at the menu: counted, not measured.** 90 and 59 KB are the figures in Evil's own source comments; the rest is added up
 from the builds and the structures.
@@ -234,7 +258,7 @@ The service takes about 40 KB, 28 KB of it in one block: the node 28.6, its file
 takes them at power-on, before WiFi splits the memory.
 
 **Stack (corrected in 1.3.2).** The node runs on the stack of whatever tool gives it its turn: 8 KB in all. Read from the firmware file,
-a turn needs up to **5.5 KB** (5,632 bytes in 1.4, 5,616 in 1.3.6): a private message whose sender's key has to be looked up on the card before the acknowledgement. The
+a turn needs up to **5.5 KB** (5,632 bytes in 1.4 and 1.4.1): a private message whose sender's key has to be looked up on the card before the acknowledgement. The
 code alone is 3.3 KB of that, the card's driver the rest. Before each turn NightSignal now asks for 5.75 KB free; with less it waits
 for the next turn, and messages wait for the sender's next try. Two faults before 1.3.2:
 
@@ -285,13 +309,13 @@ The files are in `out_nightsignal/` (not in git). Hold G0 while plugging in if t
 
 **Everything, erasing the Cardputer's settings and its copy of the key:**
 
-    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/NightSignal-1.4-full-flash.bin
+    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/NightSignal-1.4.1-full-flash.bin
 
 **Keeping them** (the settings area at 0x9000 is not touched):
 
-    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/bootloader.bin 0x8000 out_nightsignal/partitions.bin 0xe000 out_nightsignal/boot_app0.bin 0x10000 out_nightsignal/NightSignal-1.4-app.bin
+    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/bootloader.bin 0x8000 out_nightsignal/partitions.bin 0xe000 out_nightsignal/boot_app0.bin 0x10000 out_nightsignal/NightSignal-1.4.1-app.bin
 
-**M5Launcher:** copy `NightSignal-1.4-app.bin` to the card and install it from there. By its source (main, 22 December 2026)
+**M5Launcher:** copy `NightSignal-1.4.1-app.bin` to the card and install it from there. By its source (main, 22 December 2026)
 the launcher makes a slot of the size needed, and about 6.5 MB is free on 8 MB if no other app is installed. Not tried, and
 older launcher versions may refuse it. Evil's `generic-cardputer` build is no help here: it has the same 4 MB slot and no
 keyboard, so this module would not be listed.
@@ -322,5 +346,7 @@ keyboard, so this module would not be listed.
    beep). `v` in NightSignal: `,` and `/` must be heard to change. Switch *Mute public* on and have the other node write on the channel, then to
    you alone: only the second beeps, both show. Leave NightSignal and repeat in the menu: the banner of the first has a crossed speaker. Send a text with
    a bell (the bell in the Meshtastic app's quick messages): loud. Switch off and on: the settings are still there.
-9. Start the captive portal and see whether `M:` turns to `M:-`; stop it, and it should come back.
+9. **A stuck radio (1.4.1)** cannot be made on purpose without a risk to the hardware: **never send without the antenna.** Use it as always, and look for
+   `radio re-init` in `/meshtastic/log.txt`. After each there should be `radio up again and listening` and no need to switch off.
+10. Start the captive portal and see whether `M:` turns to `M:-`; stop it, and it should come back.
 

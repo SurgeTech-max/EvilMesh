@@ -16,6 +16,13 @@ namespace meshradio {
 // Everything here goes with the radio, except the hour's sending: closing the module must not clear it (a region's duty
 // cycle is counted over the hour, not over a session). 248 bytes.
 static MtDuty s_duty;
+// So are these: a chip that is brought up anew must not take along what the log still has to tell.
+static Sent s_last = {};
+static uint32_t s_seq = 0, s_damaged = 0, s_scans = 0, s_scansBusy = 0;
+static int s_failed = 0;                      // sends that failed, one after the other
+static bool s_again = false;                  // it is to come back: since when
+static uint32_t s_againMs = 0;
+static char s_note[128] = "";
 
 struct Radio {
   MtRadioPlan plan;
@@ -24,11 +31,9 @@ struct Radio {
   uint32_t stepMs = 0;
   bool sending = false;
   uint32_t sendStart = 0, sendAir = 0;
-  Sent last = {};
-  uint32_t seq = 0, damaged = 0, scans = 0, scansBusy = 0;
-  // the chip did not take "listen": tried again, at growing distances
+  // the chip did not take "listen": tried again at once, then brought up anew
   bool needRx = false, rxFailed = false;
-  uint32_t rxRetryMs = 0, rxRetryGap = 0;
+  uint32_t rxRetryMs = 0;
   // a frame read just before a send (the chip sends from the same buffer); heldLen -1: a damaged one
   uint8_t held[256];
   int heldLen = 0, heldRssi = 0;
@@ -44,6 +49,10 @@ static const uint8_t UP_STEP = 0xff;
 static const uint32_t READY_MS = 1000;        // after a reset the chip is ready within some ms
 static const uint32_t BEGIN_MS = 400, CALL_MS = 200;   // RadioLib's whole start (some 50 ms if all is well); any one use after it
 static const uint32_t END_MS = 150;           // letting go of it, a frame on the air or not
+// A frame's end is told within some ms of its time on the air. This much later (and a quarter of that time) none will come.
+static const uint32_t TX_SPARE_MS = 300;
+static const int FAILS = 3;                   // sends the chip refused, one after the other: brought up anew (no end told: at once)
+static const uint32_t RX_RETRY_MS = 2000;
 static Radio* R = nullptr;
 static const char* s_why = "off";
 
@@ -86,23 +95,45 @@ static void listen() {
   const int16_t r = startRx();
   if (r != RADIOLIB_ERR_NONE && !R->needRx) Serial.printf("[NightSignal] the radio did not start listening (%d): trying again\n", (int)r);
   R->needRx = r != RADIOLIB_ERR_NONE;
-  if (R->needRx) {                            // once at once, then 2 s, 4 s ... a minute apart: a hung chip costs a second a try
-    R->rxRetryGap = !R->rxFailed ? 0 : R->rxRetryGap == 0 ? 2000 : R->rxRetryGap >= 30000 ? 60000 : R->rxRetryGap * 2;
-    R->rxFailed = true;
-    R->rxRetryMs = millis();
-  } else { R->rxRetryGap = 0; R->rxFailed = false; }
+  if (!R->needRx) R->rxFailed = false;
 }
 
 // ---- up and down
-bool up() { return R && R->step == UP_STEP; }
+bool up() { return R && R->step == UP_STEP && plora::s_sx; }
 bool bringing() { return R && R->step != UP_STEP; }
 // A chip that stopped answering is let go (and tried again later, in small steps): asked on, it would cost time at every turn.
 static bool lost() {
   if (!plora::hal().dead()) return false;
-  Serial.println("[NightSignal] the radio stopped answering");
+  snprintf(s_note, sizeof(s_note), "the radio stopped answering: let go, and tried again");
+  Serial.printf("[NightSignal] %s\n", s_note);
+  s_again = true;
+  s_againMs = millis();
   end();
   s_why = "radio stopped answering";
   return true;
+}
+// The chip answers, but does not send or listen. Taking it back to "listen" does not cure that, its reset does: all of the start
+// is done again, as at power-on. Here only the letting go (END_MS at most); then bring(), a step a loop, under the service's guard.
+static void restart(const char* what) {
+  arm();
+  const uint32_t irq = plora::s_sx->getIrqFlags();
+  const uint8_t sync = plora::s_mod->SPIreadRegister(RADIOLIB_SX126X_REG_LORA_SYNC_WORD_MSB);   // 0x24 as set for Meshtastic
+  snprintf(s_note, sizeof(s_note), "radio re-init after %d failed send%s: %s; its flags %04lx, sync %02x%s", s_failed, s_failed == 1 ? "" : "s", what,
+           (unsigned long)irq, sync, sync == 0x14 ? " (it had reset itself)" : "");
+  Serial.printf("[NightSignal] %s\n", s_note);
+  s_again = true;
+  s_againMs = millis();
+  const MtRadioPlan plan = R->plan;
+  const bool boost = R->rxBoost;
+  begin(plan, boost);
+  if (R) s_why = "radio restarting";
+}
+const char* takeNote() {
+  static char out[sizeof(s_note)];
+  if (!s_note[0]) return nullptr;
+  memcpy(out, s_note, sizeof(out));
+  s_note[0] = 0;
+  return out;
 }
 const char* why() { return s_why; }
 
@@ -120,6 +151,7 @@ static Bring failed(const char* why, int16_t st = 0) {
   Serial.printf("[NightSignal] %s (driver code %d)\n", why, (int)st);
   end();
   s_why = why;
+  if (s_again) snprintf(s_note, sizeof(s_note), "radio not up again: %s; tried every 30 s", why);
   return Bring::FAILED;
 }
 Bring bring() {
@@ -163,6 +195,8 @@ Bring bring() {
                     p.cr, ML_SYNC, p.powerDbm);
       R->step = UP_STEP;
       s_why = "";
+      if (s_again) snprintf(s_note, sizeof(s_note), "radio up again and listening, after %lu ms", (unsigned long)(millis() - s_againMs));
+      s_again = false;
       return Bring::UP;
     }
   }
@@ -196,23 +230,32 @@ bool dutyAllows(int len, bool background) {
 uint32_t dutyUsedMs() { return mtDutyUsedMs(&s_duty, millis()); }
 
 // ---- sending
-Sent lastSent() { return R ? R->last : Sent{}; }
-uint32_t sentCount() { return R ? R->seq : 0; }
-uint32_t damaged() { return R ? R->damaged : 0; }
-uint32_t scans() { return R ? R->scans : 0; }
-uint32_t scansBusy() { return R ? R->scansBusy : 0; }
+Sent lastSent() { return s_last; }
+uint32_t sentCount() { return s_seq; }
+uint32_t damaged() { return s_damaged; }
+uint32_t scans() { return s_scans; }
+uint32_t scansBusy() { return s_scansBusy; }
 
 bool busy() {
   if (!up() || !R->sending) return false;
+  // (the clock first, then the pin: a loop that was held up finds the end told, however late it looks)
+  const bool late = millis() - R->sendStart >= R->sendAir + R->sendAir / 4 + TX_SPARE_MS;
   const bool done = dio1();
-  if (!done && millis() - R->sendStart < 15000) return true;
-  arm();
-  const int16_t st = plora::s_sx->finishTransmit();
+  if (!done && !late) return true;
+  int16_t st = RADIOLIB_ERR_TX_TIMEOUT;
   R->sending = false;
-  listen();
-  if (lost()) return false;
-  R->last = {R->seq, R->sendAir, (int)(int32_t)(millis() - (R->sendStart + R->sendAir)), done && st == RADIOLIB_ERR_NONE};
-  if (!R->last.ok) Serial.printf("[NightSignal] send failed (driver code %d)\n", done ? (int)st : RADIOLIB_ERR_TX_TIMEOUT);
+  if (done) {
+    arm();
+    st = plora::s_sx->finishTransmit();
+    listen();
+  }
+  const bool ok = st == RADIOLIB_ERR_NONE;
+  s_last = {s_seq, R->sendAir, (int)(int32_t)(millis() - (R->sendStart + R->sendAir)), ok ? nullptr : done ? "the chip's error" : "its end was never told"};
+  s_failed = ok ? 0 : s_failed + 1;
+  if (!ok) Serial.printf("[NightSignal] send failed (driver code %d)\n", (int)st);
+  if (done && lost()) return false;
+  if (!done) restart("no end of a send");
+  else if (s_failed >= FAILS) restart("the chip's errors");
   return false;
 }
 
@@ -237,22 +280,27 @@ bool send(const uint8_t* frame, int len) {
   holdWaiting();
   arm();
   const int16_t st = plora::s_sx->startTransmit(frame, (size_t)len);
-  if (lost()) return false;
-  if (st != RADIOLIB_ERR_NONE) {
+  s_seq++;
+  if (st != RADIOLIB_ERR_NONE || plora::hal().dead()) {
+    s_last = {s_seq, air, 0, "it did not start"};
+    s_failed++;
     Serial.printf("[NightSignal] send failed (driver code %d)\n", (int)st);
-    listen();
+    if (lost()) return false;
+    if (s_failed >= FAILS) restart("the chip does not start one"); else listen();
     return false;
   }
   R->sending = true;
   R->sendStart = millis();
   R->sendAir = air;
-  R->seq++;
   return true;
 }
 
 int receive(uint8_t* buf, int cap, int* rssi, float* snr) {
   if (!up()) return 0;
-  if (R->needRx && !busy() && up() && millis() - R->rxRetryMs >= R->rxRetryGap) {
+  if (R->needRx && !busy() && up() && (!R->rxFailed || millis() - R->rxRetryMs >= RX_RETRY_MS)) {
+    if (R->rxFailed) { restart("it does not listen"); return 0; }
+    R->rxFailed = true;
+    R->rxRetryMs = millis();
     listen();
     if (lost()) return 0;
   }
@@ -267,7 +315,7 @@ int receive(uint8_t* buf, int cap, int* rssi, float* snr) {
   R->heldLen = 0;
   *rssi = R->heldRssi;
   *snr = R->heldSnr;
-  if (n <= 0 || n > cap) { R->damaged++; return -1; }
+  if (n <= 0 || n > cap) { s_damaged++; return -1; }
   memcpy(buf, R->held, (size_t)n);
   return n;
 }
@@ -282,8 +330,8 @@ static bool scanFinds() {
     arm();
     found = dio1() && plora::s_sx->getChannelScanResult() == RADIOLIB_LORA_DETECTED;
   }
-  R->scans++;
-  if (found) R->scansBusy++;
+  s_scans++;
+  if (found) s_scansBusy++;
   listen();
   return found;
 }

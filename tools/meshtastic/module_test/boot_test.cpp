@@ -21,17 +21,25 @@ static Mode mode = GOOD;
 static const int NSS = 5, DIO1 = 4, RST = 3, BUSY = 6;
 static uint32_t resetMs = 0, irqs = 0, irqAt = 0, irqNext = 0, busyReads = 0;
 static bool sent = false;
+// wedged: it answers, takes "send" and "listen", and does neither, until its reset pin is pulled (lasting: not even then).
+// refusing: so many commands to send are answered with an error; notListening: the same for "listen", until a reset
+static bool wedged = false, lasting = false, notListening = false, isTx = false;
+static int refusing = 0, payload = 0, badEnd = 0;    // badEnd: so many sends whose end it answers with an error
+static bool ended = false;
+static uint32_t airMs = 0;
+static const int UP = 2;                            // resets a start makes: ours, and RadioLib's own
 static int sends = 0, resets = 0;
 static std::vector<uint8_t> cmd, simRx;             // simRx: a frame it heard
 static std::map<int, uint8_t> regs;
-static void irqNow() { if (irqNext && (int32_t)(simMs - irqAt) >= 0) { irqs |= irqNext; irqNext = 0; } }
+static void irqNow() { if (irqNext && (int32_t)(simMs - irqAt) >= 0) { if (irqNext == 1) ended = true; irqs |= irqNext; irqNext = 0; } }
 void pinMode(int, int) {}
 void digitalWrite(int pin, int level) {
-  if (pin == RST && !level) { resets++; resetMs = simMs; irqs = irqNext = 0; sent = false; }
+  if (pin == RST && !level) { resets++; resetMs = simMs; irqs = irqNext = 0; sent = notListening = ended = false; if (!lasting) wedged = false; regs.clear(); }
   if (pin != NSS) return;
   if (!level) { cmd.clear(); return; }
   if (cmd.empty() || mode == SILENT || mode == BUSY_STUCK) return;
-  if (cmd[0] == 0x83) { sent = true; busyReads = 0; sends++; irqNext = 1; irqAt = simMs + 400; }
+  if (cmd[0] == 0x8C && cmd.size() >= 5) payload = cmd[4];
+  if (cmd[0] == 0x83) { sent = true; busyReads = 0; sends++; airMs = mtFrameAirMs(payload, 11, 250, 5); irqNext = wedged ? 0 : 1; irqAt = simMs + airMs; }
   if (cmd[0] == 0xC5) { irqNext = 0x80; irqAt = simMs + 20; }
   if (cmd[0] == 0x02) irqs = 0;
 }
@@ -52,7 +60,10 @@ uint8_t simSpi(uint8_t out) {
   cmd.push_back(out);
   const size_t n = cmd.size() - 1;
   if (mode == SILENT) return 0;
-  if (n == 0) return 0x22;
+  if (n == 0) { isTx = out == 0x83; return 0x22; }
+  if (isTx && refusing > 0) { if (n == 3) refusing--; return 0x2A; }      // (status: the command failed)
+  if (cmd[0] == 0x82 && notListening) return 0x2A;
+  if (cmd[0] == 0x02 && ended) { const bool fails = badEnd > 0; if (n == 2) { ended = false; badEnd -= fails; } if (fails) return 0x2A; }
   if (cmd[0] == 0x0D && n >= 3) regs[cmd[1] * 256 + cmd[2] + (int)n - 3] = out;
   if (cmd[0] == 0x1D && n >= 4) { const int a = cmd[1] * 256 + cmd[2] + (int)n - 4; return a >= 0x320 && a < 0x326 ? (uint8_t)"SX1261"[a - 0x320] : regs.count(a) ? regs[a] : 0x14; }
   if (cmd[0] == 0x11 && n == 2) return 1;
@@ -79,6 +90,11 @@ static int frames(uint32_t ms) {
   return n;
 }
 static void boot(Mode m) { mode = m; longest = 0; frozen = restarted = false; serialLog.clear(); unlink(at("/meshtastic/log.txt").c_str()); call([] { meshservice::begin(); }); }
+static int count(const char* w) { const std::string l = slurp("/meshtastic/log.txt"); int n = 0; for (size_t p = 0; (p = l.find(w, p)) != std::string::npos; p++) n++; return n; }
+static void hears(uint32_t id) {                    // a frame from another node arrives
+  static MtMesh P; mtmInit(&P, 0x9abc0001, "Peer", "PEER", simMs, id); mtmSendText(&P, "hello", MT_BROADCAST, simMs, 0, 0);
+  simRx.resize(256); simRx.resize((size_t)mtmNextTx(&P, simMs, 0, simRx.data(), 256)); if (!wedged) irqs |= 2;
+}
 static bool logged(const char* w) { return slurp("/meshtastic/log.txt").find(w) != std::string::npos; }
 static const uint32_t HANDOFF = 300, HANDOFF_CARD = 3000;   // the most a tool may be kept waiting: a good card, a very slow one
 static const uint32_t STEP = 700, UP_WITHIN = 15000;    // the service's own budgets (meshservice.cpp), and a frame's slack
@@ -90,6 +106,7 @@ static void scenario(const std::string& s) {
     CHECK(longest <= STEP, "a call took %u ms", longest);
     for (const char* w : {"start:", "radio init", "radio up", "GPS", "listening"}) CHECK(logged(w), "'%s' is not in log.txt", w);
     frames(120000); CHECK(sends > 0 && meshradio::up() && longest <= STEP, "%d sends, longest %u ms", sends, longest);
+    CHECK(resets == UP && !logged("re-init") && !logged("SEND FAILED"), "a good chip was brought up anew");
   } else if (s == "slow") {
     boot(SLOW); frames(8000);
     CHECK(!frozen && meshservice::running() && meshradio::up() && longest <= STEP, "longest %u ms", longest);
@@ -195,7 +212,7 @@ static void scenario(const std::string& s) {
       for (int k = 0; k < i % 7 * 40; k++) { call([&] { if (i % 2) meshservice::pump(); else meshservice::pumpFromInput(); }); simMs += 10; }
       call([] { meshservice::toolEnds(); }); frames(100 + 137 * (uint32_t)(i % 50));
     }
-    frames(10000); CHECK(!frozen && !restarted && longest <= STEP && meshservice::running() && meshradio::up() && HardwareSerial::open == 1 && sends > 50, "longest %u ms, %d sends, %d ports", longest, sends, HardwareSerial::open);
+    frames(10000); CHECK(!logged("re-init"), "a good chip was brought up anew"); CHECK(!frozen && !restarted && longest <= STEP && meshservice::running() && meshradio::up() && HardwareSerial::open == 1 && sends > 50, "longest %u ms, %d sends, %d ports", longest, sends, HardwareSerial::open);
   } else if (s == "hangstop" || s == "hanggps" || s == "hangback" || s == "hangbeep") {   // a wait in the handoff that nothing ends: the guard restarts
     static const auto forever = [] { for (;;) delay(1); };
     boot(GOOD); frames(5000); CHECK(meshservice::running()); longest = 0;
@@ -230,6 +247,61 @@ static void scenario(const std::string& s) {
       if (p != std::string::npos && l.find("to the card, ", p) != std::string::npos) { sscanf(l.c_str() + l.find("to the card, ", p), "to the card, %u ms, ended %f s earlier", &ms, &ago); step += ms >= 60 && ms <= pre && ago >= 0 && ago < 60; }
     }
     CHECK(tx >= 3 && air == tx && both == air && held >= air - 1 && late == 1 && burst == 1 && step >= 1, "%d packets, %d timed, %d with both stretches, %d held, %d after the wait, %d with the card's step\n%s", tx, air, both, held, late, step, log.c_str());
+  } else if (s == "wedge") {                        // up and well, then it does not end a send, nor hear anything, until it is reset
+    boot(GOOD); frames(30000); CHECK(meshradio::up() && resets == UP); const char* why = "";
+    for (int k = 0; k < 3; k++) {                   // (the third while a tool with a loop of its own is open)
+      const bool tool = k == 2; frames(40000);
+      if (tool) call([] { meshservice::toolStarts("Fits", 0, 8); });
+      const auto go = [&](uint32_t ms) { if (!tool) { frames(ms); return; } for (uint32_t t = simMs; simMs - t < ms;) { call([] { meshservice::pumpFromInput(); }); simMs += 10; } };
+      wedged = true; regs.clear(); longest = 0; const int r0 = resets, f0 = count("SEND FAILED"), n0 = sends;
+      if (k == 0) { hears(50); go(1000); irqs = 0; }
+      const uint32_t heard = meshnode::mesh()->heardFrames;
+      CHECK(meshnode::sendText("stuck?", k == 1 ? 0x9abc0002 : MT_BROADCAST, 0, 0, false, &why));
+      for (int i = 0; i < 3000 && sends == n0; i++) go(10);
+      const uint32_t t0 = simMs, air = airMs; CHECK(sends == n0 + 1 && meshradio::busy());
+      while (simMs - t0 < 20000 && meshradio::sentCount() && !meshradio::lastSent().fail) go(10);
+      const uint32_t gaveUp = simMs - t0;
+      CHECK(meshradio::lastSent().fail && gaveUp > air && gaveUp <= air + air / 4 + 350, "given up after %u ms, %u on the air", gaveUp, air);
+      while (simMs - t0 < 20000 && !meshradio::up()) go(10);
+      CHECK(meshradio::up() && resets == r0 + UP && !wedged && simMs - t0 <= gaveUp + 500, "up %d, %d resets, after %u ms", meshradio::up(), resets - r0, simMs - t0);
+      hears(100 + (uint32_t)k); go(100); CHECK(meshnode::mesh()->heardFrames == heard + 1, "it does not hear again");
+      const int n1 = sends; if (k != 1) CHECK(meshnode::sendText("after it", MT_BROADCAST, 0, 0, false, &why));
+      for (int i = 0; i < 6000 && sends == n1; i++) go(10);
+      go(3000); CHECK(sends > n1 && !meshradio::lastSent().fail && resets == r0 + UP, "%d sends, %d resets", sends - n1, resets - r0);
+      if (tool) call([] { meshservice::toolEnds(); });
+      CHECK(!frozen && !restarted && longest <= STEP && meshservice::running(), "longest %u ms", longest);
+      if (k == 1) { frames(200000); CHECK(count("SEND FAILED") == f0 + 1, "%s", slurp("/meshtastic/log.txt").c_str()); }   // (a frame to one node has its line)
+    }
+    frames(200000); meshservice::blockUntilRestart("done");
+    CHECK(count("radio re-init after 1 failed send: no end of a send") == 3 && count("(it had reset itself)") == 3 && count("battery 80%") >= 3 && count("radio up again and listening") == 3, "%s", slurp("/meshtastic/log.txt").c_str());
+    CHECK(count("scans, 4") == 0 && count("scan, 4") == 0, "a counter went backwards");
+  } else if (s == "wedgelast") {                    // a reset does not cure it either: tried at each send, and nothing else suffers
+    boot(GOOD); frames(30000); wedged = lasting = true; longest = 0; const int r0 = resets, n0 = sends; const char* why = "";
+    for (int i = 0; i < 30; i++) { meshnode::sendText("again", 0x9abc0001u + (uint32_t)(i % 7), 0, 0, false, &why); frames(20000); }
+    CHECK(!frozen && !restarted && meshservice::running() && longest <= STEP, "longest %u ms", longest);
+    CHECK(resets - r0 >= 3 * UP && resets - r0 <= UP * (sends - n0) && sends - n0 < 600000 / 2500, "%d resets, %d sends", resets - r0, sends - n0);
+    wedged = lasting = false; frames(5000); hears(9); const uint32_t h = meshnode::mesh()->heardFrames; frames(200); CHECK(meshradio::up() && meshnode::mesh()->heardFrames == h + 1);
+    frames(300000); meshservice::blockUntilRestart("done"); CHECK(logged("radio re-init after 3 failed sends"), "%s", slurp("/meshtastic/log.txt").c_str());
+  } else if (s == "wedgesilent") {                  // it is gone altogether at the re-init, and comes back later (a supply that recovers slowly)
+    boot(GOOD); frames(40000); wedged = lasting = true; longest = 0; const char* why = ""; const int n0 = sends;
+    CHECK(meshnode::sendText("x", MT_BROADCAST, 0, 0, false, &why)); for (int i = 0; i < 3000 && sends == n0; i++) frames(10);
+    frames(200); mode = SILENT; frames(20000); CHECK(!meshradio::up() && meshservice::running() && longest <= STEP, "longest %u ms", longest);
+    mode = GOOD; wedged = lasting = false; frames(31000); CHECK(meshradio::up() && !frozen && !restarted && longest <= STEP, "longest %u ms", longest);
+    frames(200000); meshservice::blockUntilRestart("done"); CHECK(logged("radio not up again") && logged("radio up again and listening"), "%s", slurp("/meshtastic/log.txt").c_str());
+  } else if (s == "refuses") {                      // it answers "send" with an error: two are let pass, the third brings it up anew
+    boot(GOOD); frames(40000); const char* why = ""; longest = 0;
+    refusing = 2; for (int i = 0; i < 4; i++) { meshnode::sendText("no", MT_BROADCAST, 0, 0, false, &why); frames(20000); } CHECK(resets == UP && refusing == 0, "%d resets, %d left", resets, refusing);
+    refusing = 3; for (int i = 0; i < 4; i++) { meshnode::sendText("no", MT_BROADCAST, 0, 0, false, &why); frames(20000); } CHECK(resets == 2 * UP && refusing == 0 && meshradio::up(), "%d resets, %d left", resets, refusing);
+    badEnd = 2; for (int i = 0; i < 4; i++) { meshnode::sendText("no", MT_BROADCAST, 0, 0, false, &why); frames(20000); } CHECK(resets == 2 * UP && badEnd == 0, "%d resets, %d left", resets, badEnd);
+    badEnd = 3; for (int i = 0; i < 4; i++) { meshnode::sendText("no", MT_BROADCAST, 0, 0, false, &why); frames(20000); } CHECK(resets == 3 * UP && badEnd == 0 && meshradio::up(), "%d resets, %d left", resets, badEnd);
+    CHECK(!frozen && !restarted && longest <= STEP); frames(200000); meshservice::blockUntilRestart("done"); CHECK(count("radio re-init after 3 failed sends") == 2, "%s", slurp("/meshtastic/log.txt").c_str());
+  } else if (s == "deaf") {                         // it does not take "listen" any more
+    boot(GOOD); frames(40000); longest = 0; notListening = true; hears(5); frames(5000);
+    CHECK(meshradio::up() && resets == 2 * UP && !notListening && longest <= STEP, "%d resets, longest %u ms", resets, longest);
+    const uint32_t h = meshnode::mesh()->heardFrames; hears(6); frames(200); CHECK(meshnode::mesh()->heardFrames == h + 1);
+  } else if (s == "brownout") {
+    resetReason = ESP_RST_BROWNOUT; boot(GOOD); frames(8000); CHECK(meshservice::running() && logged("the last restart was a BROWNOUT") && logged("battery 80%"), "%s", slurp("/meshtastic/log.txt").c_str());
+    resetReason = ESP_RST_PANIC; frames(20000); meshservice::blockUntilRestart("next"); boot(GOOD); frames(8000); CHECK(meshservice::running() && logged("the last restart was a CRASH"), "%s", slurp("/meshtastic/log.txt").c_str());
   } else if (s == "logfull") {                      // log.txt cannot be written for long: the buffer fills up, and what is kept of it is whole lines
     boot(GOOD); frames(8000); const std::string p = at("/meshtastic/log.txt"); unlink(p.c_str()); mkdir(p.c_str(), 0755); const char* why = "";
     for (int i = 0; i < 40; i++) { meshnode::sendText("more", 0x9abc0001u + (uint32_t)(i % 7), 0, 0, false, &why); frames(20000); }

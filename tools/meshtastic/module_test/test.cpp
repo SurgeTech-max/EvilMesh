@@ -45,7 +45,8 @@ int noise(uint8_t* o, int n) { for (int i = 0; i < n; i++) o[i] = (uint8_t)esp_r
 bool dutyLimited() { return false; }
 bool dutyAllows(int, bool) { return true; }
 uint32_t dutyUsedMs() { return 0; }
-Sent lastSent() { return {seq, 0, 0, true}; }
+Sent lastSent() { return {seq, 0, 0, nullptr}; }
+const char* takeNote() { return nullptr; }
 uint32_t sentCount() { return seq; }
 uint32_t damaged() { return 0; }
 uint32_t scans() { return 0; }

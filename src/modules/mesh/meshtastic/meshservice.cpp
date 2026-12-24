@@ -78,6 +78,7 @@ struct Guard {
   }
 };
 
+static bool logsTools();
 static bool wanted() { return storage().cfgInt("mesh_service", 1) != 0; }
 bool running() { return meshnode::mesh() != nullptr; }
 bool on() { return meshnode::on(); }
@@ -194,6 +195,10 @@ void begin() {
   }
   if (crashed) { s_blocked = "it crashed at start: restart once more"; meshnode::logNow("not started: the last start ended in a crash (at '%s')", s_doing); return; }
   s_blocked = nullptr;
+  if (logsTools() && storage().sdOk()) {             // (what the card's own crash.log cannot tell: this firmware does not write it)
+    if (r == ESP_RST_BROWNOUT) meshnode::logNow("the last restart was a BROWNOUT: the supply sagged (battery %d%%)", boardBattery());
+    else if (crash) meshnode::logNow("the last restart was a CRASH (reset reason %d), NightSignal's last step: '%s'", (int)r, s_doing);
+  }
   Guard g("power-on");
   if (!(board().caps & CAP_LORA) || !wanted() || !storage().sdOk() || !meshnode::haveKey()) return;
   s_mark = MARK;

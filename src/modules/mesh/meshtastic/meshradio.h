@@ -10,6 +10,8 @@
 namespace evil {
 namespace meshradio {
 
+// A send that does not end is given up soon after its time on the air, and the chip is brought up anew: end() and begin() are
+// done by the call that finds it, and bring() goes on from there (up() is false meanwhile).
 // Brought up in small steps, so that no chip can stop the main loop: begin(), then bring() once a loop until it is not MORE.
 enum class Bring { MORE, UP, FAILED };
 void begin(const MtRadioPlan& plan, bool rxBoost);
@@ -29,12 +31,14 @@ bool dutyLimited();
 bool dutyAllows(int len, bool background);
 uint32_t dutyUsedMs();
 
-struct Sent { uint32_t seq, airMs; int lateMs; bool ok; };   // the last send that is over: how late listening began again
+// The last send that is over: how long after its end listening began again, or it was given up. fail: null, or what went wrong.
+struct Sent { uint32_t seq, airMs; int lateMs; const char* fail; };
 Sent lastSent();
 uint32_t sentCount();
 uint32_t damaged();
 uint32_t scans();
 uint32_t scansBusy();
+const char* takeNote();                              // what became of the chip, for the log (a re-init and its end), once; or null
 
 }  // namespace meshradio
 }  // namespace evil

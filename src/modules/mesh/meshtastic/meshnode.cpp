@@ -236,7 +236,7 @@ void logNow(const char* fmt, ...) {
 // acknowledgement is due within the next second: a write can stop the loop for 0.4 s. Not held for a text that itself waits
 // for the hour's sending limit. (NightSignal's cardHold; what other tools of Evil write is not asked.)
 static bool cardHold() {
-  if (!meshradio::up()) return false;
+  if (!meshradio::up()) return meshradio::bringing();   // (some steps of the loop, and then a try may be due)
   return meshradio::busy() || (meshradio::dutyAllows(255, false) && mtmTxSoon(M, millis(), 1000));
 }
 static void logFlush(bool force) {
@@ -447,8 +447,11 @@ static void logTiming() {
     snprintf(preStep, sizeof(preStep), "; slowest step: %s, %lu ms, ended %ld.%ld s earlier", pre.step, (unsigned long)pre.stepMs,
              ago > 0 ? (long)(ago / 1000) : 0l, ago > 0 ? (long)(ago % 1000 / 100) : 0l);
   }
-  logLine("  on the air %lu ms; listening again %d ms after it ended%s; meanwhile: longest loop gap %lu ms%s; before it: longest loop gap %lu ms%s; %lu scan%s, %lu busy",
-          (unsigned long)s.airMs, s.lateMs, s.ok ? "" : ", SEND FAILED", (unsigned long)on.gapMs, onStep, (unsigned long)pre.gapMs, preStep,
+  char end[72];
+  if (s.fail) snprintf(end, sizeof(end), "SEND FAILED (%s), given up %d ms after it", s.fail, s.lateMs);
+  else snprintf(end, sizeof(end), "listening again %d ms after it ended", s.lateMs);
+  logLine("  on the air %lu ms; %s; meanwhile: longest loop gap %lu ms%s; before it: longest loop gap %lu ms%s; %lu scan%s, %lu busy",
+          (unsigned long)s.airMs, end, (unsigned long)on.gapMs, onStep, (unsigned long)pre.gapMs, preStep,
           (unsigned long)(sc - N->scansSeen), sc - N->scansSeen == 1 ? "" : "s", (unsigned long)(sb - N->scansBusySeen));
   N->scansSeen = sc;
   N->scansBusySeen = sb;
@@ -970,8 +973,14 @@ bool takeNews(News* out) {                          // after the acknowledgement
   return true;
 }
 
+// A chip that had to be brought up anew. With the battery: a supply that sags while sending is one thing that does this to it.
+static __attribute__((noinline)) void logRadio() {
+  if (const char* n = meshradio::takeNote()) logLine("%s (battery %d%%)", n, boardBattery());
+}
+
 // NightSignal's loop for the radio (src/meshapp.cpp, poll), without its own Mesh.
 static void radioLoop(bool waitForAck) {
+  logRadio();
   if (!meshradio::up()) {                           // tried again every 30 s, a step a loop
     if (meshradio::bringing()) meshradio::bring();
     else if (millis() - N->radioTryMs >= 30000) startRadio();
@@ -1105,6 +1114,9 @@ Start startStep() {
       break;
     case S_RADIO:
       logNow("start: radio init");
+      N->damagedSeen = meshradio::damaged();        // (they count on over a pause of the node)
+      N->scansSeen = meshradio::scans();
+      N->scansBusySeen = meshradio::scansBusy();
       startRadio();
       break;
     case S_RADIO_UP: {
