@@ -1,9 +1,9 @@
 # NightSignal, as an Evil module
 
-NightSignal 1.4.2 for the Cap LoRa-1262 on the Cardputer-Adv: menu **Mesh / Comms → NightSignal**. It speaks Meshtastic on the air,
+NightSignal 1.5 for the Cap LoRa-1262 on the Cardputer-Adv: menu **Mesh / Comms → NightSignal**. It speaks Meshtastic on the air,
 unchanged, with stock Meshtastic nodes and with NightSignal and NightGlass.
 
-**1.3 froze a real Cardputer at power-on. 1.3.1 is the fix, 1.3.2 corrects its stack check, 1.3.3 brings a newer message core. 1.3.3 started well on a real device and later froze among Evil's tools; 1.3.4 closes what was open there (see "Tools and the service"), 1.3.5 brings the core of NightSignal 1.3, and 1.3.6 that of 1.4 with last heard and the path test (that is the standalone 1.4; this module's own 1.4 adds the volume and the mutes); 1.3.6 or 1.4 ran on a real device until its radio got stuck, and 1.4.1 brings such a radio back by itself (see "A radio that gets stuck"); 1.4.2 strips modules that need a USB host computer or external UART hardware (see "Removed from Evil"). 1.4.2 has not been tried on a device yet:** it builds, and the
+**1.3 froze a real Cardputer at power-on. 1.3.1 is the fix, 1.3.2 corrects its stack check, 1.3.3 brings a newer message core. 1.3.3 started well on a real device and later froze among Evil's tools; 1.3.4 closes what was open there (see "Tools and the service"), 1.3.5 brings the core of NightSignal 1.3, and 1.3.6 that of 1.4 with last heard and the path test (that is the standalone 1.4; this module's own 1.4 adds the volume and the mutes); 1.3.6 or 1.4 ran on a real device until its radio got stuck, and 1.4.1 brings such a radio back by itself (see "A radio that gets stuck"); 1.4.2 strips modules that need a USB host computer or external UART hardware (see "Removed from Evil"); 1.5 adds the Remote Command system (see "Remote Commands"). 1.5 has not been tried on a device yet:** it builds, and the
 computer-side tests pass on macOS and Linux, now with the radio code and RadioLib on a simulated chip.
 
 ## What it does
@@ -126,7 +126,7 @@ watchdog, so the device just stands still. Which of these the real device met is
 
 **Where it stopped** is in `/meshtastic/log.txt`, each line written before the thing it names (also on serial, `[NightSignal]`):
 
-    start: power-on, version 1.4.2, … KB free
+    start: power-on, version 1.5, … KB free
     start: GPS port opened
     start: radio init
     start: radio up
@@ -201,6 +201,67 @@ Since 1.3.6 also: `HEARD !…` for each packet from someone you write with priva
 the lines `FAILED` and `NO ACK`; whose key was looked up for a message and not found; and every ten minutes at most, how many keys heard were on the card already.
 Node numbers and packet ids only, no texts or places.
 
+## Remote Commands (1.5)
+
+Two new firmware variants turn a pair of Cardputers into a remote command-and-control system over encrypted Meshtastic DMs:
+
+- **Commander** (`tools/build.sh commander`): the full Evil menu plus a **Remote** module under Mesh / Comms. Pick a node, pick a command, see the result.
+- **Agent** (`tools/build.sh agent`): a headless listener with no Evil menus. Boots to a status screen, listens for commands, executes them, sends results back.
+
+The base NightSignal firmware is unchanged — no remote code is compiled in without `-DEVIL_COMMANDER` or `-DEVIL_AGENT`.
+
+### Protocol
+
+Commands travel as encrypted private messages (PKI DMs). The Agent **only** accepts commands that arrive as PKI-encrypted DMs (`pki == true`, `to != broadcast`); anything on a public channel is silently ignored. Meshtastic's existing key exchange handles authentication.
+
+| Prefix | Direction | Example |
+|--------|-----------|---------|
+| `!RC\|` | Commander → Agent | `!RC\|WIFI_SCAN` |
+| `!RR\|` | Agent → Commander | `!RR\|WIFI_SCAN\|DONE\|3\|...` |
+
+Protocol messages (`!RC|` and `!RR|`) are hidden from the normal NightSignal chat display in Commander and Agent builds.
+
+### Commands
+
+| Command | Parameter | What the Agent does |
+|---------|-----------|---------------------|
+| `WIFI_SCAN` | — | Scans for WiFi networks, returns SSIDs/BSSIDs/channels/RSSI |
+| `WIFI_DEAUTH` | BSSID | Sends deauth frames to the target BSSID |
+| `WIFI_STATUS` | — | Returns WiFi mode, IP, SSID |
+| `BLE_SCAN` | — | Scans for BLE devices (5 s), returns names/addresses/RSSI |
+| `BLE_STATUS` | — | Returns whether BLE is available |
+| `STATUS` | — | Battery, free heap, uptime, GPS fix, firmware version |
+| `RESTART` | — | Reboots the Agent |
+| `PING` | — | Returns PONG with uptime |
+
+Long results are split into numbered parts (`1/3`, `2/3`, `3/3`) to fit within Meshtastic's text size limit. The Commander reassembles them. The Agent sends `!RR|BUSY` if a command is already running.
+
+### Agent display
+
+Three pages, cycled with `;` and `.`:
+
+- **STATUS** (auto-refreshes): radio state, node count, battery, heap, last command received.
+- **HELP**: lists the 8 commands.
+- **LOG**: scrollable view of `/evil/remote/log.txt`.
+
+### Security
+
+- Commands accepted **only** over encrypted DMs — public/group channel messages are ignored.
+- GPS coordinates in STATUS results are **masked in the SD log** (shows "fix" or "no fix" only); the encrypted DM response includes actual coordinates.
+- SD logging to `/evil/remote/log.txt` with rotation at 64 KB.
+- The BUSY guard prevents command stacking.
+- On-air Meshtastic packet formats and keys are unchanged.
+
+### Building
+
+```
+tools/build.sh cardputer              # base NightSignal (unchanged from 1.4.2 behavior)
+tools/build.sh commander              # full Evil + Remote module
+tools/build.sh agent                  # headless Agent
+```
+
+PlatformIO envs `evil_commander` and `evil_agent` are also provided for IDE convenience.
+
 ## Removed from Evil
 
 | Tool | Why |
@@ -242,10 +303,10 @@ When the service stops, the radio chip is left in standby. The standalone NightS
 
 **Measured** (from the builds):
 
-| | Evil alone | NightSignal 1.2 | 1.4.1 | Now (1.4.2) | |
-|---|---|---|---|---|---|
-| App image | 3,979,888 | 4,078,272 | 3,570,000 | 3,517,296 | 676,912 left in the 4 MB slot |
-| Static RAM | 137,596 | 138,580 | 125,396 | 123,652 | 14,928 bytes less than in 1.2, which go to the heap |
+| | Evil alone | NightSignal 1.2 | 1.4.1 | 1.4.2 | Now (1.5 base) | Commander | Agent |
+|---|---|---|---|---|---|---|---|
+| App image | 3,979,888 | 4,078,272 | 3,570,000 | 3,517,296 | 3,517,051 | ~3,520,000 | 1,797,559 |
+| Static RAM | 137,596 | 138,580 | 125,396 | 123,652 | 123,652 | ~124,000 | 59,324 |
 
 **Free memory at the menu: counted, not measured.** 90 and 59 KB are the figures in Evil's own source comments; the rest is added up
 from the builds and the structures.
@@ -299,7 +360,7 @@ null source. Nothing changes on the radio. The tests patch a copy.
 | `relay_stress` | relaying rules in simulated meshes |
 | `dm_model` | delivery of direct messages |
 | `phone_check` | packets read with Meshtastic's own classes, over the phone protocol without Bluetooth |
-| `module_test` | this module's keys, screens and files, with a second node in place of the radio; and the service with no screen open: receiving, acknowledging, storing, start at power-on, giving way to tools. `boot_test`: the start with the real radio code and RadioLib, on a chip whose BUSY line sticks (at once, half-way, after a send, later), that is silent or slow; a slow card; long files; a wait that never ends; tools opened at any moment; the log's lines and its full buffer; last heard and the path test, with and without an answer; the volume and the mutes, at both places a beep comes from, kept over a restart by Evil's own code for `config.txt`. It asserts how long the main loop stands still |
+| `module_test` | this module's keys, screens and files, with a second node in place of the radio; and the service with no screen open: receiving, acknowledging, storing, start at power-on, giving way to tools. `boot_test`: the start with the real radio code and RadioLib, on a chip whose BUSY line sticks (at once, half-way, after a send, later), that is silent or slow; a slow card; long files; a wait that never ends; tools opened at any moment; the log's lines and its full buffer; last heard and the path test, with and without an answer; the volume and the mutes, at both places a beep comes from, kept over a restart by Evil's own code for `config.txt`. It asserts how long the main loop stands still. `remote_test`: command parsing, result formatting, multi-part splitting, BUSY and UNKNOWN formatting, protocol detection (for chat filtering), round-trip encode/decode, malformed input rejection, and the invariant that all command and result variants are caught by the protocol filter |
 
 Not brought over: the parts of `crosscheck` for apps left out here, the Bluetooth part of `phone_check`, the `dm_model`
 comparison with versions 1.45.1 and 1.45.2 (needs NightSignal's history), and NightSignal's unit tests, simulator and fuzzer,
@@ -311,13 +372,13 @@ The files are in `out_nightsignal/` (not in git). Hold G0 while plugging in if t
 
 **Everything, erasing the Cardputer's settings and its copy of the key:**
 
-    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/NightSignal-1.4.2-full-flash.bin
+    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/NightSignal-1.5-full-flash.bin
 
 **Keeping them** (the settings area at 0x9000 is not touched):
 
-    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/bootloader.bin 0x8000 out_nightsignal/partitions.bin 0xe000 out_nightsignal/boot_app0.bin 0x10000 out_nightsignal/NightSignal-1.4.2-app.bin
+    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/bootloader.bin 0x8000 out_nightsignal/partitions.bin 0xe000 out_nightsignal/boot_app0.bin 0x10000 out_nightsignal/NightSignal-1.5-app.bin
 
-**M5Launcher:** copy `NightSignal-1.4.2-app.bin` to the card and install it from there. By its source (main, 22 December 2026)
+**M5Launcher:** copy `NightSignal-1.5-app.bin` to the card and install it from there. By its source (main, 22 December 2026)
 the launcher makes a slot of the size needed, and about 6.5 MB is free on 8 MB if no other app is installed. Not tried, and
 older launcher versions may refuse it. Evil's `generic-cardputer` build is no help here: it has the same 4 MB slot and no
 keyboard, so this module would not be listed.

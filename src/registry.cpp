@@ -144,6 +144,9 @@
 #ifndef EVIL_LITE   // HAT-dependent + heavy: excluded on 4MB boards (StickC-Plus v1.1)
 #include "modules/mesh/meshtastic/meshtastic.h"
 #endif
+#ifdef EVIL_COMMANDER
+#include "modules/mesh/remote/commander.h"
+#endif
 #include "modules/wifi/totem_compass.h"
 
 // System
@@ -316,6 +319,9 @@ static ModuleFactory s_modules[] = {
 #ifndef EVIL_LITE
     MKF(MeshtasticModule),      // 118 NightSignal (Meshtastic on the Cap LoRa-1262)
 #endif
+#ifdef EVIL_COMMANDER
+    MKF(CommanderRemoteModule), // 119 Remote Commander (Meshtastic C2)
+#endif
     // V1 parity: menu is exactly V1's 115 items. BLE Scan and System Info (former V2-only
     // extras) are removed from the menu per the user; System Info stays on the `sysinfo` serial
     // command, and BLE scanning lives in Beacon Scan / BLE GATT Explorer / etc.
@@ -396,6 +402,9 @@ static uint8_t s_cats[] = {
   CAT_NET,                                                       // 116 download /evil (WiFi)
 #ifndef EVIL_LITE
   CAT_MESH,                                                      // 118 nightsignal (Meshtastic)
+#endif
+#ifdef EVIL_COMMANDER
+  CAT_MESH,                                                      // 119 remote commander
 #endif
 };
 

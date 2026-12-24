@@ -12,8 +12,17 @@
 #include "meshradio.h"
 #include "meshservice.h"
 #include "meshsound.h"
+#if defined(EVIL_COMMANDER) || defined(EVIL_AGENT)
+#include "../remote/remote_proto.h"
+#endif
 
 namespace evil {
+
+#if defined(EVIL_COMMANDER) || defined(EVIL_AGENT)
+static bool isRcProto(const MtChat* c) { return rc::isProtocol(c->text); }
+#else
+static bool isRcProto(const MtChat*) { return false; }
+#endif
 
 // NightSignal's screens (its src/mtapp.cpp) drawn on Evil's Display: 240 x 135, 6 x 8 letters, 38 to a line.
 static constexpr Color rgb(uint32_t c) { return (Color)((c >> 8 & 0xf800) | (c >> 5 & 0x07e0) | (c >> 3 & 0x001f)); }
@@ -134,7 +143,7 @@ struct MeshtasticModule::Screens {
       if (bg == HL) g.fillRect(2, y - 1, g.width() - 4, rh - 1, HL);
       const MtChat* last = nullptr;
       int unread = 0;
-      for (int k = 0; k < M->nChat; k++) if (inConv(&M->chat[k], v)) { last = &M->chat[k]; unread += last->unread; }
+      for (int k = 0; k < M->nChat; k++) if (inConv(&M->chat[k], v) && !isRcProto(&M->chat[k])) { last = &M->chat[k]; unread += last->unread; }
       // the right end first: who can read it, muted, new texts
       int x = g.width() - 6;
       const auto tag = [&](const char* t, Color tc) { x -= (int)strlen(t) * 6; put(x, y, tc, t, bg); x -= 6; };
@@ -241,14 +250,14 @@ struct MeshtasticModule::Screens {
       if (strlen(w) <= 26) put(g.width() - 6 - 11 * 6, 15, DIM, "h=path test");
     }
     int nl = 0;
-    for (int i = 0; i < M->nChat; i++) if (inConv(&M->chat[i], cur)) { chatText(&M->chat[i], buf, sizeof(buf)); nl += linesOf(buf, wide); }
+    for (int i = 0; i < M->nChat; i++) if (inConv(&M->chat[i], cur) && !isRcProto(&M->chat[i])) { chatText(&M->chat[i], buf, sizeof(buf)); nl += linesOf(buf, wide); }
     topScroll = nl > rows ? nl - rows : 0;
     scroll = constrain(scroll, 0, topScroll);
     const int first = nl > rows + scroll ? nl - rows - scroll : 0;
     int at = 0;
     for (int i = 0; i < M->nChat; i++) {
       MtChat* c = &M->chat[i];
-      if (!inConv(c, cur)) continue;
+      if (!inConv(c, cur) || isRcProto(c)) continue;
       const bool mine = c->from == M->myNum;
       chatText(c, buf, sizeof(buf));
       for (const char* s = buf; *s; at++) {

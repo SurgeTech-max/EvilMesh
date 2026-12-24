@@ -22,8 +22,10 @@ chip="$OUT/o/meshradio.o $OUT/o/PhysicalLayer.o $OUT/o/ArduinoHal.o $OUT/o/Modul
 for f in "$R"/utils/*.cpp "$R"/modules/SX126x/*.cpp; do chip="$chip $OUT/o/$(basename "$f" .cpp).o"; done
 $CC "$OUT/o/test.o" $ours -o "$OUT/test" || exit 1
 $CC "$OUT/o/boot_test.o" $ours $chip -o "$OUT/boot_test" || exit 1
+$CC "$OUT/o/remote_test.o" -o "$OUT/remote_test" || exit 1
 bad=0; pids=""
-"$OUT/test" "$OUT/card" & pids="$!"
+"$OUT/remote_test" & pids="$!"
+"$OUT/test" "$OUT/card" & pids="$pids $!"
 for s in good slow stuck silent midway aftertx diesup slowcard longturn leave bigfiles locked handoff handoffcard bounce hangstop hanggps hangback hangbeep txlog logfull wedge wedgelast wedgesilent refuses deaf brownout; do mkdir -p "$OUT/card_$s"; "$OUT/boot_test" "$OUT/card_$s" $s & pids="$pids $!"; done
 for p in $pids; do wait $p || bad=1; done
 exit $bad
