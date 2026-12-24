@@ -4,6 +4,10 @@
 #include "src/modules/mesh/remote/agent_main.h"
 void setup() { evil::agent::begin(); }
 void loop()  { evil::agent::loop(); }
+#elif defined(EVIL_MANAGED)
+#include "src/modules/mesh/remote/managed_main.h"
+void setup() { evil::managed::begin(); }
+void loop()  { evil::managed::loop(); }
 #else
 #include "src/core/kernel.h"
 void setup() { evil::kernel.begin(); }

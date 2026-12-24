@@ -12,13 +12,13 @@
 #include "meshradio.h"
 #include "meshservice.h"
 #include "meshsound.h"
-#if defined(EVIL_COMMANDER) || defined(EVIL_AGENT)
+#if defined(EVIL_COMMANDER) || defined(EVIL_AGENT) || defined(EVIL_MANAGED)
 #include "../remote/remote_proto.h"
 #endif
 
 namespace evil {
 
-#if defined(EVIL_COMMANDER) || defined(EVIL_AGENT)
+#if defined(EVIL_COMMANDER) || defined(EVIL_AGENT) || defined(EVIL_MANAGED)
 static bool isRcProto(const MtChat* c) { return rc::isProtocol(c->text); }
 #else
 static bool isRcProto(const MtChat*) { return false; }
@@ -435,7 +435,11 @@ struct MeshtasticModule::Screens {
 
   // ---- the quick status
   void drawInfo() {
+#ifdef EVIL_MANAGED
+    header("NIGHTSIGNAL MANAGED " NS_VERSION, "info", DIM);
+#else
     header("NIGHTSIGNAL " NS_VERSION, "info", DIM);
+#endif
     int y = 16;
     const auto row = [&](const char* l, Color c, const char* fmt, auto... v) {
       put(6, y, DIM, l);

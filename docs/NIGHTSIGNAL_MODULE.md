@@ -203,12 +203,13 @@ Node numbers and packet ids only, no texts or places.
 
 ## Remote Commands (1.5, expanded in 1.6)
 
-Two new firmware variants turn a pair of Cardputers into a remote command-and-control system over encrypted Meshtastic DMs:
+Three firmware variants turn Cardputers into a remote command-and-control system over encrypted Meshtastic DMs:
 
 - **Commander** (`tools/build.sh commander`): the full Evil menu plus a **Remote** module under Mesh / Comms. Pick a node, pick a command, see the result.
 - **Agent** (`tools/build.sh agent`): a headless listener with no Evil menus. Boots to a status screen, listens for commands, executes them, sends results back.
+- **Managed** (`tools/build.sh managed`): the full NightSignal messaging UI with the Agent's command listener running silently in the background. No Evil menu, no visible indication of remote activity. System info says "NightSignal Managed 1.6". The only difference from a normal NightSignal: it accepts and executes all 1.6 remote commands, completely invisible to anyone looking at the screen.
 
-The base NightSignal firmware is unchanged — no remote code is compiled in without `-DEVIL_COMMANDER` or `-DEVIL_AGENT`.
+The base NightSignal firmware is unchanged — no remote code is compiled in without `-DEVIL_COMMANDER`, `-DEVIL_AGENT` or `-DEVIL_MANAGED`.
 
 ### Protocol
 
@@ -219,7 +220,7 @@ Commands travel as encrypted private messages (PKI DMs). The Agent **only** acce
 | `!RC\|` | Commander → Agent | `!RC\|WIFI_SCAN` |
 | `!RR\|` | Agent → Commander | `!RR\|WIFI_SCAN\|DONE\|3\|...` |
 
-Protocol messages (`!RC|` and `!RR|`) are hidden from the normal NightSignal chat display in Commander and Agent builds.
+Protocol messages (`!RC|` and `!RR|`) are hidden from the normal NightSignal chat display in Commander, Agent and Managed builds.
 
 ### Commands
 
@@ -334,9 +335,10 @@ Three pages, cycled with `h` and `l`:
 tools/build.sh cardputer              # base NightSignal (unchanged from 1.4.2 behavior)
 tools/build.sh commander              # full Evil + Remote module
 tools/build.sh agent                  # headless Agent
+tools/build.sh managed                # NightSignal messenger + silent agent listener
 ```
 
-PlatformIO envs `evil_commander` and `evil_agent` are also provided for IDE convenience.
+PlatformIO envs `evil_commander`, `evil_agent` and `evil_managed` are also provided for IDE convenience.
 
 ## Removed from Evil
 
@@ -379,10 +381,10 @@ When the service stops, the radio chip is left in standby. The standalone NightS
 
 **Measured** (from the builds):
 
-| | Evil alone | NightSignal 1.2 | 1.4.1 | 1.4.2 | Now (1.6 base) | Commander | Agent |
-|---|---|---|---|---|---|---|---|
-| App image | 3,979,888 | 4,078,272 | 3,570,000 | 3,517,296 | 3,517,051 | ~3,520,000 | 1,797,559 |
-| Static RAM | 137,596 | 138,580 | 125,396 | 123,652 | 123,652 | ~124,000 | 59,324 |
+| | Evil alone | NightSignal 1.2 | 1.4.1 | 1.4.2 | Now (1.6 base) | Commander | Agent | Managed |
+|---|---|---|---|---|---|---|---|---|
+| App image | 3,979,888 | 4,078,272 | 3,570,000 | 3,517,296 | 3,517,051 | 3,523,547 | 1,837,295 | 1,868,467 |
+| Static RAM | 137,596 | 138,580 | 125,396 | 123,652 | 123,652 | 123,668 | 61,604 | 61,516 |
 
 **Free memory at the menu: counted, not measured.** 90 and 59 KB are the figures in Evil's own source comments; the rest is added up
 from the builds and the structures.
@@ -436,7 +438,7 @@ null source. Nothing changes on the radio. The tests patch a copy.
 | `relay_stress` | relaying rules in simulated meshes |
 | `dm_model` | delivery of direct messages |
 | `phone_check` | packets read with Meshtastic's own classes, over the phone protocol without Bluetooth |
-| `module_test` | this module's keys, screens and files, with a second node in place of the radio; and the service with no screen open: receiving, acknowledging, storing, start at power-on, giving way to tools. `boot_test`: the start with the real radio code and RadioLib, on a chip whose BUSY line sticks (at once, half-way, after a send, later), that is silent or slow; a slow card; long files; a wait that never ends; tools opened at any moment; the log's lines and its full buffer; last heard and the path test, with and without an answer; the volume and the mutes, at both places a beep comes from, kept over a restart by Evil's own code for `config.txt`. It asserts how long the main loop stands still. `remote_test`: command parsing, result formatting, multi-part splitting, BUSY and UNKNOWN formatting, protocol detection (for chat filtering), round-trip encode/decode, malformed input rejection, and the invariant that all command and result variants are caught by the protocol filter |
+| `module_test` | this module's keys, screens and files, with a second node in place of the radio; and the service with no screen open: receiving, acknowledging, storing, start at power-on, giving way to tools. `boot_test`: the start with the real radio code and RadioLib, on a chip whose BUSY line sticks (at once, half-way, after a send, later), that is silent or slow; a slow card; long files; a wait that never ends; tools opened at any moment; the log's lines and its full buffer; last heard and the path test, with and without an answer; the volume and the mutes, at both places a beep comes from, kept over a restart by Evil's own code for `config.txt`. It asserts how long the main loop stands still. `remote_test`: command parsing, result formatting, multi-part splitting, BUSY and UNKNOWN formatting, protocol detection (for chat filtering), round-trip encode/decode, malformed input rejection, the invariant that all command and result variants are caught by the protocol filter, and managed-variant chat filtering (all protocol messages filtered, normal text passes through) |
 
 Not brought over: the parts of `crosscheck` for apps left out here, the Bluetooth part of `phone_check`, the `dm_model`
 comparison with versions 1.45.1 and 1.45.2 (needs NightSignal's history), and NightSignal's unit tests, simulator and fuzzer,

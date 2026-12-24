@@ -1,9 +1,9 @@
 #pragma once
-// EvilAgent firmware: a headless remote-command receiver over NightSignal/Meshtastic DMs.
-// Boots to a status screen, listens for !RC| commands, executes them, sends !RR| results.
-// No Evil module registry, kernel, or tool UIs. Uses Evil's core (display, input, storage, board,
-// theme) and the NightSignal mesh layer (meshservice, meshnode, meshradio) directly.
-#ifdef EVIL_AGENT
+// EvilAgent / EvilManaged shared remote-command infrastructure.
+// EVIL_AGENT: headless agent with status screen.
+// EVIL_MANAGED: NightSignal messenger UI with silent agent listener.
+// Both use Evil's core and the NightSignal mesh layer directly (no kernel).
+#if defined(EVIL_AGENT) || defined(EVIL_MANAGED)
 
 #include "../../../core/board.h"
 #include "../../../core/display.h"
@@ -37,6 +37,7 @@ static const char* const LOG_PATH = "/evil/remote/log.txt";
 static const char* const LOG_OLD  = "/evil/remote/log_old.txt";
 static const uint32_t LOG_MAX = 64 * 1024;
 
+#ifdef EVIL_AGENT
 static constexpr Color rgb(uint32_t c) { return (Color)((c >> 8 & 0xf800) | (c >> 5 & 0x07e0) | (c >> 3 & 0x001f)); }
 static const Color BG  = rgb(0x0d1117), DIM = rgb(0x8b949e), WHT = rgb(0xffffff);
 static const Color GR  = rgb(0x7ee787), RD = rgb(0xff5555), YE = rgb(0xffd479);
@@ -44,6 +45,7 @@ static const Color CY  = rgb(0x8be9fd), TITLE = rgb(0x67ea94), OR = rgb(0xffa040
 
 enum Page { STATUS, HELP, LOG_VIEW };
 static Page page = STATUS;
+#endif
 static bool busy = false;
 static volatile bool timedRunning = false;
 static volatile bool cancelTimed = false;
@@ -1074,22 +1076,26 @@ static void execSchedule(uint32_t from, const char* param) {
 static void execIdentify(uint32_t from) {
   char rsp[rc::MAX_PAYLOAD]; rc::formatResult(rsp, sizeof(rsp), "IDENTIFY", "OK");
   sendResult(from, rsp);
+#ifdef EVIL_AGENT
   Display& d = *board().display;
   for (int i = 0; i < 5; i++) {
-    d.clear(WHT); d.flush(); delay(200);
-    d.clear(BG); d.flush(); delay(200);
+    d.clear(0xFFFF); d.flush(); delay(200);
+    d.clear(0x0000); d.flush(); delay(200);
   }
   if (powerSave) screenOnUntil = millis() + 3000;
+#endif
 }
 
 static void handleCommand(uint32_t from, const rc::Parsed& p);
 
 // ---- command dispatch ----
 static void handleCommand(uint32_t from, const rc::Parsed& p) {
+#ifdef EVIL_AGENT
   snprintf(notifyLine, sizeof(notifyLine), "CMD: %s from !%04lx",
            p.cmd < rc::CMD_COUNT ? rc::kCmds[p.cmd].name : "?", (unsigned long)(from & 0xFFFF));
   notifyUntil = millis() + 2000;
   if (powerSave) { screenOnUntil = millis() + 5000; boardSetBrightness(50); }
+#endif
 
   const char* cmdName = p.cmd < rc::CMD_COUNT ? rc::kCmds[p.cmd].name : "?";
 
@@ -1194,7 +1200,8 @@ static void checkIncoming() {
   }
 }
 
-// ---- display ----
+#ifdef EVIL_AGENT
+// ---- display (Agent only) ----
 static void drawStatus(Display& d) {
   d.clear(BG);
   d.setText(TITLE, BG, 1.2f);
@@ -1377,6 +1384,8 @@ static void loop() {
   }
 }
 
+#endif  // EVIL_AGENT (display + entry points)
+
 }  // namespace agent
 }  // namespace evil
-#endif  // EVIL_AGENT
+#endif  // EVIL_AGENT || EVIL_MANAGED

@@ -276,6 +276,10 @@ case "$BOARD" in
     FQBN="m5stack:esp32:m5stack_cardputer:FlashSize=8M,PartitionScheme=custom,PSRAM=disabled"
     BOARDDEF="-DBOARD_CARDPUTER -DEVIL_HAS_LFS -DEVIL_AGENT"
     ;;
+  managed)
+    FQBN="m5stack:esp32:m5stack_cardputer:FlashSize=8M,PartitionScheme=custom,PSRAM=disabled"
+    BOARDDEF="-DBOARD_CARDPUTER -DEVIL_HAS_LFS -DEVIL_MANAGED"
+    ;;
   cardputer|*)
     FQBN="m5stack:esp32:m5stack_cardputer:FlashSize=8M,PartitionScheme=custom,PSRAM=disabled"
     # EVIL_HAS_LFS: the Cardputer HAS an SD slot, but its 8MB custom table already reserves a 4MB
@@ -340,7 +344,7 @@ INO=$(ls "$ROOT"/*.ino | head -1)
 cp --preserve=timestamps "$INO" "$B/EvilV2.ino"
 [ -d "$ROOT/src" ] && cp -r --preserve=timestamps "$ROOT/src/." "$B/src/"
 # The generic-cardputer HW-test target reuses the boards/generic sources.
-BOARDDIR="$BOARD"; case "$BOARD" in generic-*) BOARDDIR="generic";; cores3|stickc_plus|stickc_plus2|sticks3|corefire|tab5) BOARDDIR="core2";; commander|agent) BOARDDIR="cardputer";; esac
+BOARDDIR="$BOARD"; case "$BOARD" in generic-*) BOARDDIR="generic";; cores3|stickc_plus|stickc_plus2|sticks3|corefire|tab5) BOARDDIR="core2";; commander|agent|managed) BOARDDIR="cardputer";; esac
 [ -d "$ROOT/boards/$BOARDDIR" ] && { mkdir -p "$B/src/board"; cp -r --preserve=timestamps "$ROOT/boards/$BOARDDIR/." "$B/src/board/"; }
 # Partition table. Default is the 8MB layout (Cardputer/Core2: 4MB app). The CYD
 # (and other 4MB-flash boards) need a table that fits 4MB, or the bootloader rejects

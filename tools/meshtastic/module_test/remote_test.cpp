@@ -484,6 +484,36 @@ static void testHasParamConsistency() {
   CHECK(!kCmds[CMD_IDENTIFY].hasParam, "IDENTIFY has no param");
 }
 
+// Managed variant: protocol messages must be filterable from chat
+static void testManagedChatFilter() {
+  for (int i = 0; i < CMD_COUNT; i++) {
+    char buf[256];
+    formatCommand(buf, sizeof(buf), (Cmd)i);
+    CHECK(isProtocol(buf), "managed: command %s not filtered from chat", kCmds[i].name);
+    formatResult(buf, sizeof(buf), kCmds[i].name, "OK|data");
+    CHECK(isProtocol(buf), "managed: result for %s not filtered from chat", kCmds[i].name);
+  }
+  CHECK(!isProtocol("hello"), "managed: normal text must not be filtered");
+  CHECK(!isProtocol("!RC"), "managed: incomplete prefix must not be filtered");
+  CHECK(!isProtocol("!RR"), "managed: incomplete prefix must not be filtered");
+  char busy[64]; formatBusy(busy, sizeof(busy));
+  CHECK(isProtocol(busy), "managed: BUSY reply must be filtered from chat");
+}
+
+// Managed variant: all commands that execute on Agent also dispatch in managed
+static void testManagedCommandCoverage() {
+  Parsed p;
+  for (int i = 0; i < CMD_COUNT; i++) {
+    char buf[256];
+    if (kCmds[i].hasParam)
+      formatCommand(buf, sizeof(buf), (Cmd)i, "test_param");
+    else
+      formatCommand(buf, sizeof(buf), (Cmd)i);
+    CHECK(parseCommand(buf, &p), "managed: command %s must parse", kCmds[i].name);
+    CHECK(p.cmd == (Cmd)i, "managed: %s parsed as %d, expected %d", kCmds[i].name, p.cmd, i);
+  }
+}
+
 int main() {
   testParsing();
   testParseAllCommands();
@@ -508,6 +538,8 @@ int main() {
   testCmdInfoComplete();
   testCmdCategories();
   testHasParamConsistency();
+  testManagedChatFilter();
+  testManagedCommandCoverage();
   printf("remote test: %d checks, %d failed\n", checks, bad);
   return bad != 0;
 }
