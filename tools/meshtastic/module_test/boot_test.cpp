@@ -246,6 +246,7 @@ static void scenario(const std::string& s) {
       const size_t p = l.find("; slowest step: ", b); unsigned ms = 0; float ago = -1;
       if (p != std::string::npos && l.find("to the card, ", p) != std::string::npos) { sscanf(l.c_str() + l.find("to the card, ", p), "to the card, %u ms, ended %f s earlier", &ms, &ago); step += ms >= 60 && ms <= pre && ago >= 0 && ago < 60; }
     }
+    CHECK(burst == 1 && !logged("SEND FAILED") && !logged("re-init") && resets == UP, "a good send was called failed: the loop was held for 3 s while it was on the air");
     CHECK(tx >= 3 && air == tx && both == air && held >= air - 1 && late == 1 && burst == 1 && step >= 1, "%d packets, %d timed, %d with both stretches, %d held, %d after the wait, %d with the card's step\n%s", tx, air, both, held, late, step, log.c_str());
   } else if (s == "wedge") {                        // up and well, then it does not end a send, nor hear anything, until it is reset
     boot(GOOD); frames(30000); CHECK(meshradio::up() && resets == UP); const char* why = "";
