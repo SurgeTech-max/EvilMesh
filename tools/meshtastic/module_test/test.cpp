@@ -108,7 +108,7 @@ int main(int, char** argv) {
   CHECK(keyFile.size() == 16 && nvsKey.size() == 32);
   const std::string key1 = slurp(kp), nvs1 = nvsKey;
   CHECK(key1.size() == 70 && key1.compare(0, 5, "PRIV:") == 0);
-  step(Nav::NONE, 'i'); CHECK(scr.has("NIGHTSIGNAL 1.5") && scr.has("on, 0 keys") && scr.has("US LongFast 906.875"));
+  step(Nav::NONE, 'i'); CHECK(scr.has("NIGHTSIGNAL 1.6") && scr.has("on, 0 keys") && scr.has("US LongFast 906.875"));
   step(Nav::BACK);
   closeIt();
   nvsKey.clear();                                   // 2. a full flash wiped the Cardputer's own copy
@@ -360,7 +360,7 @@ int main(int, char** argv) {
     CHECK(one(false, MT_BROADCAST, "to all") == 0 && one(false, us, "to you") == 50 && one(false, MT_BROADCAST, BELL) == 255);
     meshservice::toolStarts("NightSignal", 0, 8); CHECK(openIt()); step(Nav::NONE, 'i'); step(Nav::NONE, 'v'); step(); CHECK(scr.has("2 of 4") && scr.has("ON"));
     step(Nav::DOWN); step(Nav::SELECT); CHECK(slurp(CONFIG).find("mesh_mute_all=1\n") != std::string::npos); b = beeps; step(Nav::LEFT); CHECK(beeps == b);   // muted: not heard here either
-    step(Nav::BACK); step(); CHECK(scr.has("NIGHTSIGNAL 1.5")); step(Nav::BACK); step(); CHECK(scr.has("Enter=open"));   // back the way it came
+    step(Nav::BACK); step(); CHECK(scr.has("NIGHTSIGNAL 1.6")); step(Nav::BACK); step(); CHECK(scr.has("Enter=open"));   // back the way it came
     cfg("mesh_mute_all", 0); step(Nav::DOWN); step(Nav::UP); while (!scr.has("CHANNEL 0")) { step(Nav::UP); step(Nav::SELECT); step(); if (!scr.has("CHANNEL 0")) step(Nav::BACK); } CHECK(scr.icons == 1);
     step(Nav::NONE, 'v'); cfg("soundOn", 0); step(); step(Nav::UP); step(); CHECK(scr.has("Evil's own sound is off")); step(Nav::BACK); step(); CHECK(scr.has("CHANNEL 0"));
     for (const char* k : {"mesh_mute_all", "mesh_mute_public"}) cfg(k, 0);

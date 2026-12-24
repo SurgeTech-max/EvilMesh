@@ -351,7 +351,7 @@ static uint8_t s_cats[] = {
   CAT_NET, CAT_NET, CAT_NET, CAT_NET, CAT_NET,                  // 37-41 portscan/netscan x3/crawler
   CAT_WIFI,                                                      // 42 pwngrid spam
   CAT_BLE,                                                       // 43 skimmer detector
-  CAT_HID,                                                        // 44 btkbd
+  CAT_BLE,                                                        // 44 btkbd (BT HID; moved from CAT_HID after 1.4.2 module strip)
   CAT_NET, CAT_NET, CAT_NET, CAT_NET, CAT_NET, CAT_NET,          // 47-52 revtcp/dhcp/dns/hijack
   CAT_NET, CAT_NET, CAT_NET, CAT_NET,                            // 53-56 printer x3/honeypot
 #ifndef EVIL_LITE

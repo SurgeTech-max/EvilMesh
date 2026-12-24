@@ -131,9 +131,11 @@ void CommanderRemoteModule::drawParam(Context& ctx) {
   Display& d = ctx.display;
   d.clear(cmdr::BG);
   d.setText(cmdr::TITLE, cmdr::BG, 1.0f);
-  d.text(6, 2, "WIFI_DEAUTH: Enter BSSID");
+  rc::Cmd cmd = (rc::Cmd)s_->cmdSel;
+  char title[48]; snprintf(title, sizeof(title), "%s: Enter param", rc::kCmds[cmd].name);
+  d.text(6, 2, title);
   d.setText(cmdr::WHT, cmdr::BG, 1.0f);
-  d.text(6, 30, "AA:BB:CC:DD:EE:FF");
+  d.text(6, 30, rc::kCmds[cmd].desc);
   d.setText(cmdr::CY, cmdr::BG, 1.0f);
   char line[80]; snprintf(line, sizeof(line), "> %s_", s_->param);
   d.text(6, 50, line);
@@ -305,7 +307,7 @@ Tick CommanderRemoteModule::loop(Context& ctx) {
       if (ctx.nav == Nav::UP && s_->cmdSel > 0) s_->cmdSel--;
       if (ctx.nav == Nav::SELECT) {
         rc::Cmd cmd = (rc::Cmd)s_->cmdSel;
-        if (cmd == rc::CMD_WIFI_DEAUTH) {
+        if (rc::kCmds[cmd].hasParam) {
           s_->param[0] = 0;
           s_->paramEditing = true;
           s_->page = PARAM;
@@ -321,13 +323,13 @@ Tick CommanderRemoteModule::loop(Context& ctx) {
       if (ctx.key == '\b' || ctx.key == 127) {
         int n = (int)strlen(s_->param);
         if (n > 0) s_->param[n - 1] = 0;
-      } else if (ctx.key >= ' ' && ctx.key <= '~' && strlen(s_->param) < 17) {
+      } else if (ctx.key >= ' ' && ctx.key <= '~' && strlen(s_->param) < sizeof(s_->param) - 1) {
         int n = (int)strlen(s_->param);
         s_->param[n] = ctx.key;
         s_->param[n + 1] = 0;
       }
-      if (ctx.nav == Nav::SELECT && strlen(s_->param) >= 11) {
-        sendCommand(rc::CMD_WIFI_DEAUTH, s_->param);
+      if (ctx.nav == Nav::SELECT && strlen(s_->param) > 0) {
+        sendCommand((rc::Cmd)s_->cmdSel, s_->param);
       }
       if (ctx.nav == Nav::BACK) { s_->page = COMMANDS; }
       break;

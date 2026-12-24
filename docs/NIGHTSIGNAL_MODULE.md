@@ -1,9 +1,9 @@
 # NightSignal, as an Evil module
 
-NightSignal 1.5 for the Cap LoRa-1262 on the Cardputer-Adv: menu **Mesh / Comms → NightSignal**. It speaks Meshtastic on the air,
+NightSignal 1.6 for the Cap LoRa-1262 on the Cardputer-Adv: menu **Mesh / Comms → NightSignal**. It speaks Meshtastic on the air,
 unchanged, with stock Meshtastic nodes and with NightSignal and NightGlass.
 
-**1.3 froze a real Cardputer at power-on. 1.3.1 is the fix, 1.3.2 corrects its stack check, 1.3.3 brings a newer message core. 1.3.3 started well on a real device and later froze among Evil's tools; 1.3.4 closes what was open there (see "Tools and the service"), 1.3.5 brings the core of NightSignal 1.3, and 1.3.6 that of 1.4 with last heard and the path test (that is the standalone 1.4; this module's own 1.4 adds the volume and the mutes); 1.3.6 or 1.4 ran on a real device until its radio got stuck, and 1.4.1 brings such a radio back by itself (see "A radio that gets stuck"); 1.4.2 strips modules that need a USB host computer or external UART hardware (see "Removed from Evil"); 1.5 adds the Remote Command system (see "Remote Commands"). 1.5 has not been tried on a device yet:** it builds, and the
+**1.3 froze a real Cardputer at power-on. 1.3.1 is the fix, 1.3.2 corrects its stack check, 1.3.3 brings a newer message core. 1.3.3 started well on a real device and later froze among Evil's tools; 1.3.4 closes what was open there (see "Tools and the service"), 1.3.5 brings the core of NightSignal 1.3, and 1.3.6 that of 1.4 with last heard and the path test (that is the standalone 1.4; this module's own 1.4 adds the volume and the mutes); 1.3.6 or 1.4 ran on a real device until its radio got stuck, and 1.4.1 brings such a radio back by itself (see "A radio that gets stuck"); 1.4.2 strips modules that need a USB host computer or external UART hardware (see "Removed from Evil"); 1.5 adds the Remote Command system (see "Remote Commands"); 1.6 expands it with 40+ commands across WiFi, BLE, network, recon and system categories, adds battery saver with radio duty-cycle reduction to the Agent, and cleans up the Commander UI after the 1.4.2 module strip. 1.6 has not been tried on a device yet:** it builds, and the
 computer-side tests pass on macOS and Linux, now with the radio code and RadioLib on a simulated chip.
 
 ## What it does
@@ -126,7 +126,7 @@ watchdog, so the device just stands still. Which of these the real device met is
 
 **Where it stopped** is in `/meshtastic/log.txt`, each line written before the thing it names (also on serial, `[NightSignal]`):
 
-    start: power-on, version 1.5, … KB free
+    start: power-on, version 1.6, … KB free
     start: GPS port opened
     start: radio init
     start: radio up
@@ -201,7 +201,7 @@ Since 1.3.6 also: `HEARD !…` for each packet from someone you write with priva
 the lines `FAILED` and `NO ACK`; whose key was looked up for a message and not found; and every ten minutes at most, how many keys heard were on the card already.
 Node numbers and packet ids only, no texts or places.
 
-## Remote Commands (1.5)
+## Remote Commands (1.5, expanded in 1.6)
 
 Two new firmware variants turn a pair of Cardputers into a remote command-and-control system over encrypted Meshtastic DMs:
 
@@ -223,33 +223,109 @@ Protocol messages (`!RC|` and `!RR|`) are hidden from the normal NightSignal cha
 
 ### Commands
 
-| Command | Parameter | What the Agent does |
-|---------|-----------|---------------------|
-| `WIFI_SCAN` | — | Scans for WiFi networks, returns SSIDs/BSSIDs/channels/RSSI |
-| `WIFI_DEAUTH` | BSSID | Sends deauth frames to the target BSSID |
-| `WIFI_STATUS` | — | Returns WiFi mode, IP, SSID |
-| `BLE_SCAN` | — | Scans for BLE devices (5 s), returns names/addresses/RSSI |
-| `BLE_STATUS` | — | Returns whether BLE is available |
-| `STATUS` | — | Battery, free heap, uptime, GPS fix, firmware version |
-| `RESTART` | — | Reboots the Agent |
-| `PING` | — | Returns PONG with uptime |
+#### WiFi Recon
 
-Long results are split into numbered parts (`1/3`, `2/3`, `3/3`) to fit within Meshtastic's text size limit. The Commander reassembles them. The Agent sends `!RR|BUSY` if a command is already running.
+| Command | Parameter | Description | Example result |
+|---------|-----------|-------------|----------------|
+| `WIFI_SCAN` | — | Scan WiFi networks | `DONE\|5\|Net1,-40,ch6,sec;...` |
+| `WIFI_STATUS` | — | WiFi state and IP | `connected\|IP=192.168.1.5\|RSSI=-62` |
+| `WIFI_CLIENTS` | BSSID | List clients on target AP (10 s promiscuous) | `DONE\|3\|AA:BB:..,-55;...` |
+| `WIFI_MONITOR` | channel (1-14) | Passive frame capture on channel (10 s) | `DONE\|12\|AA:BB:..,mgmt,-60;...` |
+| `WIFI_PROBE` | — | Passive probe-request capture (10 s) | `DONE\|8\|AA:BB:..,"MyNet",-45;...` |
+| `WIFI_SIGNAL` | BSSID | 5 RSSI readings over 5 s | `DONE\|readings=5\|min=-65\|max=-58\|avg=-61` |
+| `WIFI_CONNECT` | ssid\|password | Join a network | `OK\|IP=192.168.1.100` or `FAIL\|timeout` |
+| `WIFI_DISCONNECT` | — | Leave current network | `OK` |
+
+#### WiFi Active
+
+All auto-stop after their time limit. Cancellable by any new command. Use existing Evil module logic.
+
+| Command | Parameter | Description | Duration |
+|---------|-----------|-------------|----------|
+| `WIFI_FLOOD` | BSSID | 802.11 mgmt frame flood against AP | 5 s |
+| `WIFI_FLOOD_ALL` | BSSID | Same, broadcast target | 5 s |
+| `WIFI_BEACON` | ssid1,ssid2,... (max 20) | Beacon spam for listed SSIDs | 10 s |
+| `WIFI_CLONE` | SSID | Clone SSID as open soft-AP | 30 s |
+| `WIFI_RESPOND` | — | Respond to all probe requests with matching AP | 30 s |
+| `WIFI_PORTAL` | SSID | Captive portal with given SSID | 60 s |
+
+#### Bluetooth
+
+| Command | Parameter | Description |
+|---------|-----------|-------------|
+| `BLE_SCAN` | — | Scan BLE devices (5 s) |
+| `BLE_STATUS` | — | Whether BLE is available |
+| `BLE_FLOOD` | name | Rapid BLE advertisement broadcast (10 s) |
+| `BLE_APPLE` | — | Apple service detection (10 s): AirDrop, AirPods, FindMy, etc. |
+| `BLE_FINDMY` | on/off | Toggle FindMy-compatible beacon |
+| `BLE_FLIPPER` | — | Detect Flipper Zero devices by BLE name (10 s) |
+| `BLE_TRACK` | MAC | RSSI readings every second for 10 s |
+| `BLE_GATT` | MAC | Enumerate GATT services (5 s timeout) |
+
+#### Recon / Surveillance
+
+| Command | Parameter | Description |
+|---------|-----------|-------------|
+| `SURVEY` | — | Combined WiFi + BLE scan |
+| `WATCH` | MAC or SSID | Scan every 10 s for 2 min; sends FOUND/GONE alerts |
+| `SWEEP` | — | Full scan every 60 s for 5 min; reports only changes (new/gone) |
+
+#### Network
+
+Require WiFi connection; return `ERROR|not connected` if not connected.
+
+| Command | Parameter | Description |
+|---------|-----------|-------------|
+| `NET_SCAN` | — | ARP scan of local network |
+| `PORT_SCAN` | ip\|ports | TCP connect scan; ports as `80,443,22` or `1-1024`; max 100; 1 s timeout |
+| `NET_INFO` | — | Gateway, subnet, DNS, local IP, MAC |
+
+#### System
+
+| Command | Parameter | Description |
+|---------|-----------|-------------|
+| `STATUS` | — | Battery, heap, uptime, GPS, power mode, firmware version |
+| `RESTART` | — | Reboot Agent |
+| `PING` | — | Returns PONG with uptime |
+| `GPS` | — | Coordinates, altitude, satellites (encrypted DM only, masked in log) |
+| `GPS_TRACK` | interval (10-300 s) | Report position every N seconds for 5 min |
+| `POWER_SAVE` | on/off | Toggle battery saver (dim screen, reduce radio duty, slow refresh) |
+| `SLEEP` | minutes (1-60) | Deep sleep; sends ack, flushes TX, reinits radio on wake |
+| `VOLUME` | 0-255 | Set volume/brightness |
+| `MUTE` | all/public/private | Toggle mute category |
+| `LOG_DUMP` | — | Send last 20 log entries |
+| `LOG_CLEAR` | — | Clear log file |
+| `CONFIG_GET` | key | Read config value |
+| `CONFIG_SET` | key\|value | Set config value |
+| `SCHEDULE` | minutes\|CMD | Run a command after N minutes (1-60); one at a time, in memory only |
+| `IDENTIFY` | — | Flash screen 5 times + visual alert |
+
+Long results are split into numbered parts (`1/3`, `2/3`, `3/3`) to fit within Meshtastic's text size limit. The Commander reassembles them. The Agent sends `!RR|BUSY` if a non-timed command is already running. A new command cancels any running timed command (the timed command sends partial results before stopping).
+
+### Battery saver (1.6)
+
+`POWER_SAVE|on` enables battery saver on the Agent:
+- **Screen**: dimmed to minimum; briefly brightens on incoming commands, then dims again.
+- **Radio duty cycle**: mesh pump interval increases from 10 ms to 200 ms, reducing radio activity.
+- **Status refresh**: screen refreshes every 10 s instead of 2.5 s.
+
+Boot default: off. Shown as "SAVER" or "NORMAL" on the status screen.
 
 ### Agent display
 
-Three pages, cycled with `;` and `.`:
+Three pages, cycled with `h` and `l`:
 
-- **STATUS** (auto-refreshes): radio state, node count, battery, heap, last command received.
-- **HELP**: lists the 8 commands.
+- **STATUS** (auto-refreshes): radio state, node count, battery, heap, power mode, last command received, scheduled command countdown.
+- **HELP**: lists all commands by category.
 - **LOG**: scrollable view of `/evil/remote/log.txt`.
 
 ### Security
 
 - Commands accepted **only** over encrypted DMs — public/group channel messages are ignored.
-- GPS coordinates in STATUS results are **masked in the SD log** (shows "fix" or "no fix" only); the encrypted DM response includes actual coordinates.
+- GPS coordinates are **masked in the SD log** (`coords=masked`); the encrypted DM response includes actual coordinates.
 - SD logging to `/evil/remote/log.txt` with rotation at 64 KB.
-- The BUSY guard prevents command stacking.
+- The BUSY guard prevents command stacking. Timed commands are cancellable by any new command.
+- Scheduled commands are in memory only, lost on reboot.
 - On-air Meshtastic packet formats and keys are unchanged.
 
 ### Building
@@ -303,7 +379,7 @@ When the service stops, the radio chip is left in standby. The standalone NightS
 
 **Measured** (from the builds):
 
-| | Evil alone | NightSignal 1.2 | 1.4.1 | 1.4.2 | Now (1.5 base) | Commander | Agent |
+| | Evil alone | NightSignal 1.2 | 1.4.1 | 1.4.2 | Now (1.6 base) | Commander | Agent |
 |---|---|---|---|---|---|---|---|
 | App image | 3,979,888 | 4,078,272 | 3,570,000 | 3,517,296 | 3,517,051 | ~3,520,000 | 1,797,559 |
 | Static RAM | 137,596 | 138,580 | 125,396 | 123,652 | 123,652 | ~124,000 | 59,324 |
@@ -372,13 +448,13 @@ The files are in `out_nightsignal/` (not in git). Hold G0 while plugging in if t
 
 **Everything, erasing the Cardputer's settings and its copy of the key:**
 
-    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/NightSignal-1.5-full-flash.bin
+    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/NightSignal-1.6-full-flash.bin
 
 **Keeping them** (the settings area at 0x9000 is not touched):
 
-    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/bootloader.bin 0x8000 out_nightsignal/partitions.bin 0xe000 out_nightsignal/boot_app0.bin 0x10000 out_nightsignal/NightSignal-1.5-app.bin
+    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/bootloader.bin 0x8000 out_nightsignal/partitions.bin 0xe000 out_nightsignal/boot_app0.bin 0x10000 out_nightsignal/NightSignal-1.6-app.bin
 
-**M5Launcher:** copy `NightSignal-1.5-app.bin` to the card and install it from there. By its source (main, 22 December 2026)
+**M5Launcher:** copy `NightSignal-1.6-app.bin` to the card and install it from there. By its source (main, 22 December 2026)
 the launcher makes a slot of the size needed, and about 6.5 MB is free on 8 MB if no other app is installed. Not tried, and
 older launcher versions may refuse it. Evil's `generic-cardputer` build is no help here: it has the same 4 MB slot and no
 keyboard, so this module would not be listed.

@@ -15,34 +15,146 @@ static const int PREFIX_LEN = 4;
 static const int MAX_PAYLOAD = 200;
 
 enum Cmd : uint8_t {
+  // WiFi Recon
   CMD_WIFI_SCAN,
-  CMD_WIFI_DEAUTH,
   CMD_WIFI_STATUS,
+  CMD_WIFI_CLIENTS,
+  CMD_WIFI_MONITOR,
+  CMD_WIFI_PROBE,
+  CMD_WIFI_SIGNAL,
+  CMD_WIFI_CONNECT,
+  CMD_WIFI_DISCONNECT,
+  // WiFi Active
+  CMD_WIFI_FLOOD,
+  CMD_WIFI_FLOOD_ALL,
+  CMD_WIFI_BEACON,
+  CMD_WIFI_CLONE,
+  CMD_WIFI_RESPOND,
+  CMD_WIFI_PORTAL,
+  // Bluetooth
   CMD_BLE_SCAN,
   CMD_BLE_STATUS,
+  CMD_BLE_FLOOD,
+  CMD_BLE_APPLE,
+  CMD_BLE_FINDMY,
+  CMD_BLE_FLIPPER,
+  CMD_BLE_TRACK,
+  CMD_BLE_GATT,
+  // Recon / Surveillance
+  CMD_SURVEY,
+  CMD_WATCH,
+  CMD_SWEEP,
+  // Network
+  CMD_NET_SCAN,
+  CMD_PORT_SCAN,
+  CMD_NET_INFO,
+  // System
   CMD_STATUS,
   CMD_RESTART,
   CMD_PING,
+  CMD_GPS,
+  CMD_GPS_TRACK,
+  CMD_POWER_SAVE,
+  CMD_SLEEP,
+  CMD_VOLUME,
+  CMD_MUTE,
+  CMD_LOG_DUMP,
+  CMD_LOG_CLEAR,
+  CMD_CONFIG_GET,
+  CMD_CONFIG_SET,
+  CMD_SCHEDULE,
+  CMD_IDENTIFY,
   CMD_UNKNOWN,
   CMD_COUNT = CMD_UNKNOWN
+};
+
+enum CmdCategory : uint8_t {
+  CCAT_WIFI_RECON, CCAT_WIFI_ACTIVE, CCAT_BLE, CCAT_RECON, CCAT_NET, CCAT_SYS
 };
 
 struct CmdInfo {
   const char* name;
   const char* desc;
   bool hasParam;
+  CmdCategory cat;
 };
 
 static const CmdInfo kCmds[] = {
-  {"WIFI_SCAN",   "Scan for WiFi networks",          false},
-  {"WIFI_DEAUTH", "Send deauth frames to BSSID",     true},
-  {"WIFI_STATUS", "WiFi state and IP",               false},
-  {"BLE_SCAN",    "Scan for BLE devices",            false},
-  {"BLE_STATUS",  "BLE state",                       false},
-  {"STATUS",      "Battery, heap, uptime, GPS, FW",  false},
-  {"RESTART",     "Reboot the Agent",                false},
-  {"PING",        "Alive check (returns PONG)",      false},
+  // WiFi Recon
+  {"WIFI_SCAN",       "Scan WiFi networks",              false, CCAT_WIFI_RECON},
+  {"WIFI_STATUS",     "WiFi state and IP",               false, CCAT_WIFI_RECON},
+  {"WIFI_CLIENTS",    "List clients on AP",              true,  CCAT_WIFI_RECON},
+  {"WIFI_MONITOR",    "Monitor channel 10s",             true,  CCAT_WIFI_RECON},
+  {"WIFI_PROBE",      "Sniff probe requests 10s",        false, CCAT_WIFI_RECON},
+  {"WIFI_SIGNAL",     "RSSI to AP over 5s",              true,  CCAT_WIFI_RECON},
+  {"WIFI_CONNECT",    "Connect to WiFi",                 true,  CCAT_WIFI_RECON},
+  {"WIFI_DISCONNECT", "Disconnect WiFi",                 false, CCAT_WIFI_RECON},
+  // WiFi Active
+  {"WIFI_FLOOD",      "Mgmt frame flood AP 5s",          true,  CCAT_WIFI_ACTIVE},
+  {"WIFI_FLOOD_ALL",  "Mgmt frame flood bcast 5s",       true,  CCAT_WIFI_ACTIVE},
+  {"WIFI_BEACON",     "Beacon spam SSIDs 10s",           true,  CCAT_WIFI_ACTIVE},
+  {"WIFI_CLONE",      "Clone AP as open 30s",            true,  CCAT_WIFI_ACTIVE},
+  {"WIFI_RESPOND",    "Respond to all probes 30s",       false, CCAT_WIFI_ACTIVE},
+  {"WIFI_PORTAL",     "Captive portal 60s",              true,  CCAT_WIFI_ACTIVE},
+  // Bluetooth
+  {"BLE_SCAN",        "Scan BLE devices",                false, CCAT_BLE},
+  {"BLE_STATUS",      "BLE state",                       false, CCAT_BLE},
+  {"BLE_FLOOD",       "BLE name flood 10s",              true,  CCAT_BLE},
+  {"BLE_APPLE",       "Sniff Apple services 10s",        false, CCAT_BLE},
+  {"BLE_FINDMY",      "FindMy beacon on/off",            true,  CCAT_BLE},
+  {"BLE_FLIPPER",     "Detect Flipper Zero 10s",         false, CCAT_BLE},
+  {"BLE_TRACK",       "Track BLE device RSSI 10s",       true,  CCAT_BLE},
+  {"BLE_GATT",        "Enumerate GATT services",         true,  CCAT_BLE},
+  // Recon
+  {"SURVEY",          "WiFi + BLE scan combined",        false, CCAT_RECON},
+  {"WATCH",           "Monitor for device 2 min",        true,  CCAT_RECON},
+  {"SWEEP",           "Scan for changes 5 min",          false, CCAT_RECON},
+  // Network
+  {"NET_SCAN",        "ARP scan local network",          false, CCAT_NET},
+  {"PORT_SCAN",       "TCP port scan",                   true,  CCAT_NET},
+  {"NET_INFO",        "Network info (IP/GW/DNS)",        false, CCAT_NET},
+  // System
+  {"STATUS",          "Battery, heap, uptime, GPS",      false, CCAT_SYS},
+  {"RESTART",         "Reboot Agent",                    false, CCAT_SYS},
+  {"PING",            "Alive check (PONG)",              false, CCAT_SYS},
+  {"GPS",             "GPS coordinates",                 false, CCAT_SYS},
+  {"GPS_TRACK",       "GPS every N sec for 5 min",       true,  CCAT_SYS},
+  {"POWER_SAVE",      "Battery saver on/off",            true,  CCAT_SYS},
+  {"SLEEP",           "Deep sleep N min",                true,  CCAT_SYS},
+  {"VOLUME",          "Set volume 0-255",                true,  CCAT_SYS},
+  {"MUTE",            "Toggle mute category",            true,  CCAT_SYS},
+  {"LOG_DUMP",        "Send last 20 log entries",        false, CCAT_SYS},
+  {"LOG_CLEAR",       "Clear log file",                  false, CCAT_SYS},
+  {"CONFIG_GET",      "Read config key",                 true,  CCAT_SYS},
+  {"CONFIG_SET",      "Set config key=value",            true,  CCAT_SYS},
+  {"SCHEDULE",        "Schedule cmd in N min",           true,  CCAT_SYS},
+  {"IDENTIFY",        "Flash screen + beep",             false, CCAT_SYS},
 };
+
+static const char* catName(CmdCategory c) {
+  switch (c) {
+    case CCAT_WIFI_RECON:  return "WiFi Recon";
+    case CCAT_WIFI_ACTIVE: return "WiFi Active";
+    case CCAT_BLE:         return "Bluetooth";
+    case CCAT_RECON:       return "Recon";
+    case CCAT_NET:         return "Network";
+    case CCAT_SYS:         return "System";
+    default: return "?";
+  }
+}
+
+// true for commands that run over time and can be cancelled by a new command
+inline bool isTimed(Cmd c) {
+  switch (c) {
+    case CMD_WIFI_CLIENTS: case CMD_WIFI_MONITOR: case CMD_WIFI_PROBE: case CMD_WIFI_SIGNAL:
+    case CMD_WIFI_FLOOD: case CMD_WIFI_FLOOD_ALL: case CMD_WIFI_BEACON: case CMD_WIFI_CLONE:
+    case CMD_WIFI_RESPOND: case CMD_WIFI_PORTAL:
+    case CMD_BLE_FLOOD: case CMD_BLE_APPLE: case CMD_BLE_FLIPPER: case CMD_BLE_TRACK:
+    case CMD_WATCH: case CMD_SWEEP: case CMD_GPS_TRACK:
+      return true;
+    default: return false;
+  }
+}
 
 struct Parsed {
   Cmd cmd;
@@ -111,7 +223,6 @@ inline void splitResult(const char* cmd, const char* data, ResultParts* out) {
     out->count = 1;
     return;
   }
-  // header overhead: "!RR|CMD|N/M|" ~ 16-20 bytes; leave room
   int overhead = PREFIX_LEN + (int)strlen(cmd) + 8;
   int chunkSize = MAX_PAYLOAD - overhead;
   if (chunkSize < 20) chunkSize = 20;
