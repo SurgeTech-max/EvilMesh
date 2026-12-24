@@ -78,8 +78,6 @@
 #include "modules/responder/wpad.h"
 #include "modules/responder/ntlm_crack.h"
 #include "modules/responder/ntlm_clean.h"
-#include "modules/responder/lockpicker.h"
-
 // SIP / VoIP
 #include "modules/sip/sip.h"
 
@@ -89,11 +87,8 @@
 // ESP-NOW mesh
 #include "modules/mesh/evilchatmesh.h"
 
-// USB HID
-#include "modules/usb/jiggler.h"
-#include "modules/usb/badusb.h"
+// USB HID (BT Keyboard only; Jiggler/BadUSB/SdUsb removed in 1.4.2)
 #include "modules/usb/bt_keyboard.h"
-#include "modules/usb/sd_usb.h"
 
 // Network (advanced)
 #include "modules/net/web_crawler.h"
@@ -123,7 +118,6 @@
 #include "modules/tools/cctv.h"
 #include "modules/tools/casting.h"
 #endif
-#include "modules/tools/c5_serial.h"
 #include "modules/tools/sdcard_dl.h"   // #116 WiFi /evil content downloader
 
 // WiFi (wave B: probe mgmt + misc)
@@ -249,9 +243,7 @@ static ModuleFactory s_modules[] = {
     MKF(WebCrawlerModule),      // 41 Web Crawler
     MKF(PwnGridSpamModule),         // 42 PwnGrid Spam
     MKF(SkimmerModule),         // 43 Skimmer Detector
-    MKF(JigglerModule),         // 44 Mouse Jiggler
-    MKF(BadUsbModule),          // 45 BadUSB
-    MKF(BtKeyboardModule),      // 46 Bluetooth Keyboard
+    MKF(BtKeyboardModule),      // 44 Bluetooth Keyboard
     MKF(ReverseTcpModule),      // 47 Reverse TCP Tunnel
     MKF(DhcpStarveModule),      // 48 DHCP Starvation
     MKF(RogueDhcpModule),       // 49 Rogue DHCP STA
@@ -266,8 +258,7 @@ static ModuleFactory s_modules[] = {
     MKF(LlmChatModule),         // 57 LLM Chat Stream   (excluded on 4MB StickC-Plus v1.1)
 #endif
     MKF(EvilChatMeshModule),    // 58 EvilChatMesh
-    MKF(SdUsbModule),           // 59 SD on USB
-    MKF(ResponderModule),       // 60 Responder
+    MKF(ResponderModule),       // 55 Responder
     MKF(WpadAbuseModule),            // 61 WPAD Abuse
     MKF(NtlmCrackModule),       // 62 Crack NTLMv2
     MKF(NtlmCleanModule),       // 63 Clean NTLMv2 duplicate
@@ -290,7 +281,6 @@ static ModuleFactory s_modules[] = {
 #endif
     MKF(ImsiCatcherModule),            // 81 IMSI Catcher
     MKF(OpenWifiModule),        // 82 Open Wifi Checker
-    MKF(C5SerialModule),        // 83 ESP32C5 Serial
 #ifndef EVIL_LITE
     MKF(AircrackModule),        // 84 Aircrack   (excluded on 4MB StickC-Plus v1.1)
 #endif
@@ -317,8 +307,7 @@ static ModuleFactory s_modules[] = {
     MKF(WigleModule),           // 109 Wigle
     MKF(GeofencesModule),       // 110 Geofences
     MKF(BitchatPoisonModule),         // 111 BitchatPoison
-    MKF(LockpickerModule),      // 112 Lockpicker
-    MKF(LedBGoneModule),        // 113 LED-B-Gone
+    MKF(LedBGoneModule),        // 108 LED-B-Gone
 #ifndef EVIL_LITE
     MKF(WepCrackModule),        // 114 WEP Cracker   (excluded on 4MB StickC-Plus v1.1)
 #endif
@@ -356,15 +345,14 @@ static uint8_t s_cats[] = {
   CAT_NET, CAT_NET, CAT_NET, CAT_NET, CAT_NET,                  // 37-41 portscan/netscan x3/crawler
   CAT_WIFI,                                                      // 42 pwngrid spam
   CAT_BLE,                                                       // 43 skimmer detector
-  CAT_HID, CAT_HID, CAT_HID,                                     // 44-46 jiggler/badusb/btkbd
+  CAT_HID,                                                        // 44 btkbd
   CAT_NET, CAT_NET, CAT_NET, CAT_NET, CAT_NET, CAT_NET,          // 47-52 revtcp/dhcp/dns/hijack
   CAT_NET, CAT_NET, CAT_NET, CAT_NET,                            // 53-56 printer x3/honeypot
 #ifndef EVIL_LITE
   CAT_NET,                                                       // 57 LLM chat (network)
 #endif
-  CAT_MESH,                                                      // 58 evilchatmesh
-  CAT_HID,                                                       // 59 SD on USB
-  CAT_NET, CAT_NET, CAT_NET, CAT_NET,                            // 60-63 responder/wpad/ntlm
+  CAT_MESH,                                                      // 55 evilchatmesh
+  CAT_NET, CAT_NET, CAT_NET, CAT_NET,                            // 56-59 responder/wpad/ntlm
   CAT_SYS, CAT_UART,                                             // 64-65 filemanager / UART shell
   CAT_NET,                                                       // 66 SIP toolkit
 #ifndef EVIL_LITE
@@ -378,8 +366,7 @@ static uint8_t s_cats[] = {
 #ifndef EVIL_LITE
   CAT_NET,                                                       // 80 ldap (excluded on EVIL_LITE)
 #endif
-  CAT_WIFI, CAT_WIFI,                                            // 81-82 imsi(EAP)/openwifi
-  CAT_UART,                                                      // 83 ESP32C5 serial
+  CAT_WIFI, CAT_WIFI,                                            // 77-78 imsi(EAP)/openwifi
 #ifndef EVIL_LITE
   CAT_WIFI,                                                      // 84 aircrack (excluded on EVIL_LITE)
 #endif
@@ -400,9 +387,8 @@ static uint8_t s_cats[] = {
   CAT_NET,                                                       // 108 casting (excluded on EVIL_LITE)
 #endif
   CAT_GPS, CAT_GPS,                                              // 109-110 wigle/geofences
-  CAT_MESH,                                                      // 111 bitchat (BLE mesh)
-  CAT_HID,                                                       // 112 lockpicker (USB NTLM)
-  CAT_BLE,                                                       // 113 LED-B-Gone
+  CAT_MESH,                                                      // 107 bitchat (BLE mesh)
+  CAT_BLE,                                                       // 108 LED-B-Gone
 #ifndef EVIL_LITE
   CAT_WIFI,                                                      // 114 WEP cracker (excluded on EVIL_LITE)
 #endif

@@ -1,9 +1,9 @@
 # NightSignal, as an Evil module
 
-NightSignal 1.4.1 for the Cap LoRa-1262 on the Cardputer-Adv: menu **Mesh / Comms → NightSignal**. It speaks Meshtastic on the air,
+NightSignal 1.4.2 for the Cap LoRa-1262 on the Cardputer-Adv: menu **Mesh / Comms → NightSignal**. It speaks Meshtastic on the air,
 unchanged, with stock Meshtastic nodes and with NightSignal and NightGlass.
 
-**1.3 froze a real Cardputer at power-on. 1.3.1 is the fix, 1.3.2 corrects its stack check, 1.3.3 brings a newer message core. 1.3.3 started well on a real device and later froze among Evil's tools; 1.3.4 closes what was open there (see "Tools and the service"), 1.3.5 brings the core of NightSignal 1.3, and 1.3.6 that of 1.4 with last heard and the path test (that is the standalone 1.4; this module's own 1.4 adds the volume and the mutes); 1.3.6 or 1.4 ran on a real device until its radio got stuck, and 1.4.1 brings such a radio back by itself (see "A radio that gets stuck"). 1.4.1 has not been tried on a device yet:** it builds, and the
+**1.3 froze a real Cardputer at power-on. 1.3.1 is the fix, 1.3.2 corrects its stack check, 1.3.3 brings a newer message core. 1.3.3 started well on a real device and later froze among Evil's tools; 1.3.4 closes what was open there (see "Tools and the service"), 1.3.5 brings the core of NightSignal 1.3, and 1.3.6 that of 1.4 with last heard and the path test (that is the standalone 1.4; this module's own 1.4 adds the volume and the mutes); 1.3.6 or 1.4 ran on a real device until its radio got stuck, and 1.4.1 brings such a radio back by itself (see "A radio that gets stuck"); 1.4.2 strips modules that need a USB host computer or external UART hardware (see "Removed from Evil"). 1.4.2 has not been tried on a device yet:** it builds, and the
 computer-side tests pass on macOS and Linux, now with the radio code and RadioLib on a simulated chip.
 
 ## What it does
@@ -94,7 +94,6 @@ It does not listen, and says so with `M:-`, in these cases:
 | A tool needs its memory | "NightSignal paused" appears before the tool opens; it starts again at the menu |
 | Less than 16 KB is free while something else runs | paused; it starts again at the menu once 64 KB is free |
 | The captive portal is on | both have their own slot and may run together, but by the count below only about 16 KB is left, so expect a pause until the portal is stopped |
-| SD on USB was opened | off until a restart: that tool takes the card and the radio's bus for good |
 | It crashed within 20 s of starting | off until the next restart, so that it cannot crash at every power-on |
 | No LoRa cap, or its radio does not get ready | off until a restart. Opened from the menu it tries once more, and shows your messages without a radio |
 | It held up the device (next section) | off until a restart; opening it says why |
@@ -105,7 +104,6 @@ Other limits:
   keeps only the last packet. Senders of direct messages retry for about seven minutes; messages on a channel are not repeated.
 - **No light sleep while it runs:** *Power: Sleep after* still turns the screen off, but the processor stays awake.
 - **The GPS** belongs to the other tool while one is open. The clock runs on; the last position counts for 10 minutes.
-- The ESP32C5 tool no longer looks for a C5 on G5/G6 while NightSignal runs: those pins are the LoRa cap's.
 
 ## Starting without holding up the device (1.3.1)
 
@@ -128,7 +126,7 @@ watchdog, so the device just stands still. Which of these the real device met is
 
 **Where it stopped** is in `/meshtastic/log.txt`, each line written before the thing it names (also on serial, `[NightSignal]`):
 
-    start: power-on, version 1.4.1, … KB free
+    start: power-on, version 1.4.2, … KB free
     start: GPS port opened
     start: radio init
     start: radio up
@@ -211,10 +209,14 @@ Node numbers and packet ids only, no texts or places.
 | IR Remote, TagTinker ESL (with its web page `/tt`) | IR tools |
 | Cap Sub-GHz, nRF24 Scanner | need another cap; contained the AGPL file |
 | Cap LoRaWAN, PoisonMesh, PoisonCore | use the same radio |
+| Mouse Jiggler, BadUSB, SD on USB | USB HID/MSC gadgets that need a host computer (1.4.2) |
+| Lockpicker | USB NCM + NTLM capture, needs a host computer (1.4.2) |
+| ESP32-C5 Serial | UART link to an external C5 board not present on this device (1.4.2) |
 
 Also gone: their serial commands, help and icons; `nfc`, `ir` and `esl` in `SD-Card-File`; `utilities/mfkey`; `tools/validate-hat.py`;
 and the prebuilt upstream images in `binaries/`, which contained the AGPL code. **Totem Compass stays**, without its optional
 relay over the LoRa radio. `lora/poison_radio.h` stays: it is the radio driver NightSignal uses.
+`src/core/usb_ncm.*` stays: MITM Proxy uses it. `/evil/BadUsbScript` stays on the SD card layout for other firmwares.
 
 Menu positions after number 86 moved up. Check *Set Auto Function* in Settings if you use a tool from there.
 
@@ -240,10 +242,10 @@ When the service stops, the radio chip is left in standby. The standalone NightS
 
 **Measured** (from the builds):
 
-| | Evil alone | NightSignal 1.2 | Now | |
-|---|---|---|---|---|
-| App image | 3,979,888 | 4,078,272 | 3,570,000 | 624,304 left in the 4 MB slot |
-| Static RAM | 137,596 | 138,580 | 125,396 | 13,184 bytes less than in 1.2, which go to the heap |
+| | Evil alone | NightSignal 1.2 | 1.4.1 | Now (1.4.2) | |
+|---|---|---|---|---|---|
+| App image | 3,979,888 | 4,078,272 | 3,570,000 | 3,517,296 | 676,912 left in the 4 MB slot |
+| Static RAM | 137,596 | 138,580 | 125,396 | 123,652 | 14,928 bytes less than in 1.2, which go to the heap |
 
 **Free memory at the menu: counted, not measured.** 90 and 59 KB are the figures in Evil's own source comments; the rest is added up
 from the builds and the structures.
@@ -258,7 +260,7 @@ The service takes about 40 KB, 28 KB of it in one block: the node 28.6, its file
 takes them at power-on, before WiFi splits the memory.
 
 **Stack (corrected in 1.3.2).** The node runs on the stack of whatever tool gives it its turn: 8 KB in all. Read from the firmware file,
-a turn needs up to **5.5 KB** (5,632 bytes in 1.4 and 1.4.1): a private message whose sender's key has to be looked up on the card before the acknowledgement. The
+a turn needs up to **5.5 KB** (5,632 bytes in 1.4 through 1.4.2): a private message whose sender's key has to be looked up on the card before the acknowledgement. The
 code alone is 3.3 KB of that, the card's driver the rest. Before each turn NightSignal now asks for 5.75 KB free; with less it waits
 for the next turn, and messages wait for the sender's next try. Two faults before 1.3.2:
 
@@ -309,13 +311,13 @@ The files are in `out_nightsignal/` (not in git). Hold G0 while plugging in if t
 
 **Everything, erasing the Cardputer's settings and its copy of the key:**
 
-    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/NightSignal-1.4.1-full-flash.bin
+    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/NightSignal-1.4.2-full-flash.bin
 
 **Keeping them** (the settings area at 0x9000 is not touched):
 
-    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/bootloader.bin 0x8000 out_nightsignal/partitions.bin 0xe000 out_nightsignal/boot_app0.bin 0x10000 out_nightsignal/NightSignal-1.4.1-app.bin
+    esptool --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 out_nightsignal/bootloader.bin 0x8000 out_nightsignal/partitions.bin 0xe000 out_nightsignal/boot_app0.bin 0x10000 out_nightsignal/NightSignal-1.4.2-app.bin
 
-**M5Launcher:** copy `NightSignal-1.4.1-app.bin` to the card and install it from there. By its source (main, 22 December 2026)
+**M5Launcher:** copy `NightSignal-1.4.2-app.bin` to the card and install it from there. By its source (main, 22 December 2026)
 the launcher makes a slot of the size needed, and about 6.5 MB is free on 8 MB if no other app is installed. Not tried, and
 older launcher versions may refuse it. Evil's `generic-cardputer` build is no help here: it has the same 4 MB slot and no
 keyboard, so this module would not be listed.
